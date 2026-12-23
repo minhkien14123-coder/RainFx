@@ -1,0 +1,33 @@
+name: Build RainFX.dylib
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile RainFX.dylib
+        run: |
+          clang -arch arm64 \
+            -isysroot $(xcrun --sdk iphoneos --show-sdk-path) \
+            -miphoneos-version-min=14.0 \
+            -dynamiclib \
+            -fobjc-arc \
+            -framework Foundation \
+            -framework UIKit \
+            -framework Metal \
+            -framework MetalKit \
+            -framework QuartzCore \
+            -framework CoreGraphics \
+            RainFX.m -o RainFX.dylib
+
+      - name: Upload RainFX.dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: RainFX-dylib
+          path: RainFX.dylib
