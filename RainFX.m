@@ -323,7 +323,7 @@ static void attachRainOverlayToKeyWindow() {
     [win bringSubviewToFront:gRainView];
 }
 
-extern "C" __attribute__((constructor))
+ __attribute__((constructor))
 void initializeAutoMetalRainFX() {
     Method m = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
     if (m) {
