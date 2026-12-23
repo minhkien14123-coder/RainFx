@@ -13,13 +13,13 @@ jobs:
 
       - name: Setup Zig & iPhoneOS SDK
         run: |
-          wget -q https://ziglang.org
-          tar -xf zig-linux-x86_64-0.13.0.tar.xz
+          curl -fSL https://ziglang.org -o zig.tar.xz
+          tar -xf zig.tar.xz
           sudo mv zig-linux-x86_64-0.13.0/zig /usr/local/bin/
           sudo mv zig-linux-x86_64-0.13.0/lib /usr/local/bin/
-          
-          wget -q https://github.com
-          tar -xf iPhoneOS16.5.sdk.tar.xz
+
+          curl -fSL https://github.com -o sdk.tar.xz
+          tar -xf sdk.tar.xz
 
       - name: Compile RainFX.dylib
         run: |
