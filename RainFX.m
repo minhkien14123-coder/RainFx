@@ -12,7 +12,6 @@ static NSString *const kRainShaderSource = @"\n"
 "struct RainUniforms {\n"
 "    float time;\n"
 "    float intensity;\n"
-"    float speedFactor; // 0.0 = đứng yên/chậm (bong bóng chảy xuống), 1.0 = chạy nhanh (vệt mưa bắn tạt ngang)\n"
 "    float2 resolution;\n"
 "};\n"
 "\n"
@@ -42,13 +41,13 @@ static NSString *const kRainShaderSource = @"\n"
 "    return fract((p3.xx + p3.yz) * p3.zy);\n"
 "}\n"
 "\n"
-"// Layer 1: Bong bóng mưa đọng hai bên chảy từ từ xuống dưới (kiểu windshield)\n"
-"float3 bubbleRainLayer(float2 uv, float t, float scale, float density) {\n"
-"    float2 aspect = float2(1.8, 1.0);\n"
+"float4 organicLensDrops(float2 uv, float t, float scale, float density) {\n"
+"    float2 aspect = float2(1.78, 1.0);\n"
 "    float2 st = uv * aspect * scale;\n"
 "    float2 id = floor(st);\n"
 "    float2 gv = fract(st) - 0.5;\n"
-"    float3 result = float3(0.0);\n"
+"    \n"
+"    float4 outDrop = float4(0.0);\n"
 "    \n"
 "    for (int y = -1; y <= 1; y++) {\n"
 "        for (int x = -1; x <= 1; x++) {\n"
@@ -58,117 +57,91 @@ static NSString *const kRainShaderSource = @"\n"
 "            if (rnd > density) continue;\n"
 "            \n"
 "            float2 rnd2 = hash22(cellId);\n"
-"            float cycle = fract(t * (0.065 + rnd2.x * 0.075) + rnd2.y);\n"
-"            float slide = smoothstep(0.32, 1.0, cycle);\n"
+"            float rnd3 = hash12(cellId + 19.37);\n"
 "            \n"
-"            float wobble = sin(uv.y * 28.0 + rnd * 12.0) * 0.06 * slide;\n"
-"            float2 dropPos = offs + float2((rnd2.x - 0.5) * 0.55 + wobble, -0.35 + slide * 0.85);\n"
+"            float cycle = fract(t * (0.045 + rnd2.x * 0.055) + rnd2.y);\n"
+"            float slide = smoothstep(0.45, 1.0, cycle);\n"
+"            float lifeAlpha = smoothstep(0.0, 0.12, cycle) * (1.0 - smoothstep(0.88, 1.0, cycle));\n"
+"            \n"
+"            float wobble = sin(uv.y * 22.0 + rnd * 15.0) * 0.045 * slide;\n"
+"            float2 dropPos = offs + float2((rnd2.x - 0.5) * 0.65 + wobble, -0.32 + slide * 0.78);\n"
 "            float2 d = gv - dropPos;\n"
 "            \n"
-"            float radius = mix(0.21, 0.14, slide) * (0.75 + 0.5 * rnd);\n"
-"            float2 stretched = float2(d.x, d.y * mix(1.0, 0.72, slide));\n"
+"            float angle = atan2(d.y, d.x);\n"
+"            float organicDeform = 1.0 + 0.14 * sin(angle * 2.0 + rnd3 * 6.28) + 0.08 * cos(angle * 3.0 - rnd * 5.0);\n"
+"            float baseRadius = mix(0.19, 0.12, slide) * (0.55 + 0.65 * rnd3) * organicDeform;\n"
+"            \n"
+"            float2 stretched = float2(d.x, d.y * mix(1.0, 0.76, slide));\n"
 "            float dist = length(stretched);\n"
 "            \n"
-"            if (dist < radius) {\n"
-"                float normDist = dist / radius;\n"
+"            if (dist < baseRadius) {\n"
+"                float normDist = dist / baseRadius;\n"
 "                float lens = sqrt(max(0.0, 1.0 - normDist * normDist));\n"
-"                float2 normal = (stretched / radius) * lens;\n"
-"                float edge = smoothstep(1.0, 0.55, normDist);\n"
-"                result.xy += normal * 0.048 * edge;\n"
-"                result.z = max(result.z, edge);\n"
+"                float2 normal = (stretched / baseRadius) * lens;\n"
+"                float bodyMask = smoothstep(1.0, 0.62, normDist) * lifeAlpha;\n"
+"                \n"
+"                float2 lightDir1 = normalize(float2(-0.55, -0.65));\n"
+"                float2 lightDir2 = normalize(float2(0.45, 0.75));\n"
+"                float spec1 = pow(max(0.0, dot(normal, lightDir1)), 5.0) * 1.15;\n"
+"                float spec2 = pow(max(0.0, dot(normal, lightDir2)), 4.0) * 0.55;\n"
+"                float rim = smoothstep(0.55, 0.96, normDist) * 0.65;\n"
+"                \n"
+"                outDrop.xy += normal * 0.04 * bodyMask;\n"
+"                outDrop.z = max(outDrop.z, bodyMask);\n"
+"                outDrop.w = max(outDrop.w, (spec1 + spec2 + rim) * bodyMask);\n"
 "            }\n"
 "            \n"
-"            if (slide > 0.05 && d.y < 0.0 && d.y > -slide * 0.85) {\n"
-"                float trailWidth = radius * 0.42 * (1.0 - abs(d.y) / (slide * 0.85));\n"
+"            if (slide > 0.08 && d.y < 0.0 && d.y > -slide * 0.75) {\n"
+"                float trailWidth = baseRadius * 0.30 * (1.0 - abs(d.y) / (slide * 0.75));\n"
 "                if (abs(d.x) < trailWidth) {\n"
-"                    float tMask = smoothstep(trailWidth, 0.0, abs(d.x)) * 0.55;\n"
-"                    result.xy += float2(d.x * 0.04, 0.005) * tMask;\n"
-"                    result.z = max(result.z, tMask * 0.65);\n"
+"                    float tMask = smoothstep(trailWidth, 0.0, abs(d.x)) * 0.32 * lifeAlpha;\n"
+"                    outDrop.z = max(outDrop.z, tMask);\n"
+"                    outDrop.w = max(outDrop.w, tMask * 0.35);\n"
 "                }\n"
 "            }\n"
 "        }\n"
 "    }\n"
-"    return result;\n"
-"}\n"
-"\n"
-"// Layer 2: Hạt mưa bắn văng tạt chéo ra hai mép khi chạy tốc độ cao (kiểu NFS & Racing-style)\n"
-"float3 highSpeedStreakLayer(float2 uv, float t, float speedAmt) {\n"
-"    if (speedAmt <= 0.01) return float3(0.0);\n"
-"    \n"
-"    // Vector hướng tâm tỏa ra 2 bên và hơi chếch lên/xuống như gió tạt vào kính xe\n"
-"    float2 centered = uv - float2(0.5, 0.52);\n"
-"    float distCenter = length(centered * float2(1.4, 1.0));\n"
-"    if (distCenter < 0.16) return float3(0.0);\n"
-"    \n"
-"    float angle = atan2(centered.y, centered.x);\n"
-"    float radial = log(max(distCenter, 0.05)) * 4.5 - t * (2.6 + speedAmt * 2.2);\n"
-"    \n"
-"    float2 grid = float2(angle * 16.0, radial * 2.2);\n"
-"    float2 id = floor(grid);\n"
-"    float2 gv = fract(grid) - 0.5;\n"
-"    \n"
-"    float rnd = hash12(id);\n"
-"    if (rnd > 0.42 * speedAmt) return float3(0.0);\n"
-"    \n"
-"    float2 rnd2 = hash22(id);\n"
-"    float2 pos = float2((rnd2.x - 0.5) * 0.5, (rnd2.y - 0.5) * 0.35);\n"
-"    float2 d = gv - pos;\n"
-"    \n"
-"    // Kéo dãn giọt nước thành vệt xé gió theo hướng xuyên tâm\n"
-"    float streakLen = mix(0.22, 0.46, speedAmt);\n"
-"    float streakWidth = 0.11;\n"
-"    float2 normD = float2(d.x / streakWidth, d.y / streakLen);\n"
-"    float dist = length(normD);\n"
-"    \n"
-"    if (dist < 1.0) {\n"
-"        float mask = smoothstep(1.0, 0.25, dist) * smoothstep(0.16, 0.42, distCenter);\n"
-"        float head = smoothstep(-0.3, 0.8, normD.y); // Đầu giọt nước sáng rõ hơn đuôi vệt\n"
-"        return float3(normalize(centered + 0.001) * 0.04 * mask, mask * (0.45 + 0.55 * head) * speedAmt);\n"
-"    }\n"
-"    return float3(0.0);\n"
+"    return outDrop;\n"
 "}\n"
 "\n"
 "fragment float4 rainFragment(VertexOut in [[stage_in]],\n"
 "                             constant RainUniforms &u [[buffer(0)]]) {\n"
 "    if (u.intensity <= 0.001) return float4(0.0);\n"
 "    \n"
-"    // Phủ 2/3 màn hình (1/3 trái + 1/3 phải), chừa đúng 1/3 ở giữa cho xe\n"
 "    float edgeDist = abs(in.uv.x - 0.5) * 2.0;\n"
-"    float sideMask = smoothstep(0.16, 0.52, edgeDist);\n"
+"    float sideMask = smoothstep(0.18, 0.56, edgeDist);\n"
 "    if (sideMask <= 0.001) return float4(0.0);\n"
 "    \n"
-"    // Khi chạy nhanh, bong bóng tròn giảm bớt mật độ để nhường chỗ cho vệt mưa văng xé gió\n"
-"    float bubbleDensity = sideMask * u.intensity * mix(1.0, 0.48, u.speedFactor);\n"
+"    float activeDensity = sideMask * u.intensity;\n"
 "    \n"
-"    float3 layerLarge = bubbleRainLayer(in.uv, u.time, 9.2, bubbleDensity * 0.72);\n"
-"    float3 layerSmall = bubbleRainLayer(in.uv + float2(0.37, 0.19), u.time * 0.8, 18.5, bubbleDensity * 0.88);\n"
-"    float3 streaks = highSpeedStreakLayer(in.uv, u.time, u.speedFactor * u.intensity);\n"
+"    float4 dropBig   = organicLensDrops(in.uv, u.time, 8.2,  activeDensity * 0.52);\n"
+"    float4 dropMed   = organicLensDrops(in.uv + float2(0.41, 0.23), u.time * 0.85, 14.5, activeDensity * 0.68);\n"
+"    float4 dropMicro = organicLensDrops(in.uv + float2(0.17, 0.61), u.time * 0.65, 26.0, activeDensity * 0.75);\n"
 "    \n"
-"    float3 combined = layerLarge + layerSmall * 0.72 + streaks;\n"
-"    float alpha = clamp(combined.z * u.intensity, 0.0, 0.96);\n"
-"    if (alpha <= 0.01) return float4(0.0);\n"
+"    float mask = clamp(max(dropBig.z, max(dropMed.z * 0.85, dropMicro.z * 0.65)) * u.intensity, 0.0, 0.92);\n"
+"    if (mask <= 0.01) return float4(0.0);\n"
 "    \n"
-"    float spec = clamp(length(combined.xy) * 24.0, 0.0, 1.0);\n"
-"    float rim = smoothstep(0.20, 0.90, spec);\n"
-"    float3 dropColor = mix(float3(0.48, 0.58, 0.68), float3(1.0, 1.0, 1.0), rim);\n"
+"    float spec = clamp(max(dropBig.w, max(dropMed.w * 0.9, dropMicro.w * 0.8)), 0.0, 1.0);\n"
 "    \n"
-"    return float4(dropColor, alpha * (0.48 + 0.50 * rim));\n"
+"    float3 glassTint = float3(0.75, 0.82, 0.90);\n"
+"    float3 highlight = float3(1.0, 0.99, 0.98);\n"
+"    float3 finalColor = mix(glassTint, highlight, spec);\n"
+"    \n"
+"    float finalAlpha = clamp(mask * (0.24 + 0.68 * spec), 0.0, 0.90);\n"
+"    \n"
+"    return float4(finalColor, finalAlpha);\n"
 "}\n";
 
 typedef struct {
     float time;
     float intensity;
-    float speedFactor;
     simd_float2 resolution;
 } RainUniforms;
 
 static BOOL gAutoRainActive = NO;
-static float gEstimatedSpeed = 0.0f;
 static CFTimeInterval gLastSampleTime = 0;
 static NSInteger gRainStreak = 0;
 static NSInteger gClearStreak = 0;
-static uint8_t gPrevSideLuma[16] = {0};
-static BOOL gHasPrevSideLuma = NO;
 
 static IMP orig_nextDrawable = NULL;
 
@@ -178,13 +151,12 @@ static id<CAMetalDrawable> hooked_nextDrawable(id self, SEL _cmd) {
     
     CFTimeInterval now = CACurrentMediaTime();
     CAMetalLayer *layer = (CAMetalLayer *)self;
-    if (layer.bounds.size.width > 300 && (now - gLastSampleTime) >= 0.35) {
+    if (layer.bounds.size.width > 300 && (now - gLastSampleTime) >= 0.65) {
         gLastSampleTime = now;
         
         if (!layer.framebufferOnly) {
             id<MTLTexture> tex = drawable.texture;
             if (tex && tex.width > 120 && tex.height > 120) {
-                // 1. Quét vùng bầu trời phía trên để nhận diện thời tiết QuantV RAIN & THUNDER
                 NSUInteger skyW = 8;
                 NSUInteger skyH = 4;
                 NSUInteger skyX = tex.width / 3;
@@ -224,36 +196,12 @@ static id<CAMetalDrawable> hooked_nextDrawable(id self, SEL _cmd) {
                 if (isRainSky) {
                     gRainStreak++;
                     gClearStreak = 0;
-                    if (gRainStreak >= 3) gAutoRainActive = YES;
+                    if (gRainStreak >= 2) gAutoRainActive = YES;
                 } else {
                     gClearStreak++;
                     gRainStreak = 0;
-                    if (gClearStreak >= 3) gAutoRainActive = NO;
+                    if (gClearStreak >= 2) gAutoRainActive = NO;
                 }
-                
-                // 2. Quét biến thiên khung hình hai bên đường để nhận diện xe đang phóng tốc độ cao
-                uint8_t sidePixels[4 * 4 * 4];
-                memset(sidePixels, 0, sizeof(sidePixels));
-                NSUInteger roadX = tex.width / 8;
-                NSUInteger roadY = (tex.height * 3) / 5;
-                [tex getBytes:sidePixels bytesPerRow:4 * 4 fromRegion:MTLRegionMake2D(roadX, roadY, 4, 4) mipmapLevel:0];
-                
-                float motionDiff = 0.0f;
-                for (int i = 0; i < 16; i++) {
-                    uint8_t luma = (uint8_t)(0.114f * sidePixels[i * 4 + 0] +
-                                             0.587f * sidePixels[i * 4 + 1] +
-                                             0.299f * sidePixels[i * 4 + 2]);
-                    if (gHasPrevSideLuma) {
-                        motionDiff += fabsf((float)luma - (float)gPrevSideLuma[i]) / 255.0f;
-                    }
-                    gPrevSideLuma[i] = luma;
-                }
-                gHasPrevSideLuma = YES;
-                
-                // Chuyển đổi độ biến thiên cảnh vật hai bên thành tốc độ xe (0.0 -> 1.0)
-                float avgMotion = motionDiff / 16.0f;
-                float targetSpeed = fminf(1.0f, fmaxf(0.0f, (avgMotion - 0.035f) / 0.14f));
-                gEstimatedSpeed = gEstimatedSpeed * 0.65f + targetSpeed * 0.35f;
             }
         } else {
             layer.framebufferOnly = NO;
@@ -268,7 +216,6 @@ static id<CAMetalDrawable> hooked_nextDrawable(id self, SEL _cmd) {
 @property (nonatomic, assign) CFTimeInterval startTime;
 @property (nonatomic, assign) CFTimeInterval lastFrameTime;
 @property (nonatomic, assign) float currentIntensity;
-@property (nonatomic, assign) float smoothSpeed;
 @end
 
 @implementation RainOverlayView
@@ -286,7 +233,6 @@ static id<CAMetalDrawable> hooked_nextDrawable(id self, SEL _cmd) {
         self.startTime = CACurrentMediaTime();
         self.lastFrameTime = self.startTime;
         self.currentIntensity = 0.0f;
-        self.smoothSpeed = 0.0f;
         
         self.commandQueue = [dev newCommandQueue];
         NSError *err = nil;
@@ -324,8 +270,6 @@ static id<CAMetalDrawable> hooked_nextDrawable(id self, SEL _cmd) {
 
     if (self.currentIntensity <= 0.001f || !self.pipelineState) return;
 
-    self.smoothSpeed += (gEstimatedSpeed - self.smoothSpeed) * MIN(1.0f, dt * 4.0f);
-
     MTLRenderPassDescriptor *rpd = view.currentRenderPassDescriptor;
     id<CAMetalDrawable> drawable = view.currentDrawable;
     if (!rpd || !drawable) return;
@@ -338,10 +282,9 @@ static id<CAMetalDrawable> hooked_nextDrawable(id self, SEL _cmd) {
     [enc setRenderPipelineState:self.pipelineState];
 
     RainUniforms uniforms;
-    float flowBoost = gAutoRainActive ? (1.0f + self.smoothSpeed * 0.65f) : 1.75f;
+    float flowBoost = gAutoRainActive ? 1.0f : 1.75f;
     uniforms.time = (float)(now - self.startTime) * flowBoost;
     uniforms.intensity = self.currentIntensity;
-    uniforms.speedFactor = self.smoothSpeed;
     uniforms.resolution = (simd_float2){(float)view.drawableSize.width, (float)view.drawableSize.height};
 
     [enc setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
@@ -380,8 +323,8 @@ static void attachRainOverlayToKeyWindow() {
     [win bringSubviewToFront:gRainView];
 }
 
-__attribute__((constructor))
-static void initializeAutoMetalRainFX() {
+extern "C" __attribute__((constructor))
+void initializeAutoMetalRainFX() {
     Method m = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
     if (m) {
         orig_nextDrawable = method_setImplementation(m, (IMP)hooked_nextDrawable);
