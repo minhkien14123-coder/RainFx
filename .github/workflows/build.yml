@@ -23,6 +23,8 @@ jobs:
           SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS*.sdk" | sort -V | tail -n 1)
           zig cc -target aarch64-ios \
             -isysroot "$SDK_DIR" \
+            -I "$SDK_DIR/usr/include" \
+            -L "$SDK_DIR/usr/lib" \
             -F "$SDK_DIR/System/Library/Frameworks" \
             -shared -fobjc-arc \
             -framework Foundation \
