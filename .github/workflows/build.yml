@@ -11,14 +11,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Zig & iPhoneOS SDK
+      - name: Checkout iPhoneOS SDK
+        uses: actions/checkout@v4
+        with:
+          repository: xybp888/iOS-SDKs
+          path: sdk_repo
+
+      - name: Install Zig & Compile RainFX.dylib
         run: |
           sudo snap install zig --classic --beta
-          REPO_URL="https://github.com"
-          git clone --depth 1 "$REPO_URL" sdk_repo
-
-      - name: Compile RainFX.dylib
-        run: |
           SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS*.sdk" | sort -V | tail -n 1)
           zig cc -target aarch64-ios \
             -isysroot "$SDK_DIR" \
