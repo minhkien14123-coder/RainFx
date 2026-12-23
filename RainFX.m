@@ -1,12 +1,14 @@
 // RainFX.m: giọt mưa bám ở hai mép màn hình cho game Metal/iOS (ARM64). Chạy riêng hoặc chung với SSR.m.
 // Vùng quanh xe sạch, mưa ở hai mép và giữa trên/dưới; giọt li ti, giọt méo và giọt trượt đều chảy chéo chậm ra phía hai mép. Không có nút trên màn hình.
 // Build: -fobjc-arc, framework Foundation Metal QuartzCore
-// Mặc định tự dò mưa. Muốn luôn mưa: thêm "Force Enable=true" vào Documents/rain.ini. Log: Documents/rain.log
+// Mưa theo thời tiết thật của game (qua ScriptHookV); không đọc được thì đoán qua hình. Muốn luôn mưa: thêm "Force Enable=true" vào Documents/rain.ini. Log: Documents/rain.log
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
+#include <string.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -375,7 +377,47 @@ static void RainLog(NSString *fmt, ...) {
     if (f) { fprintf(f, "%s\n", msg.UTF8String); fclose(f); }
 }
 
-#pragma mark - Dò mưa
+#pragma mark - Thời tiết thật của game (qua ScriptHookV)
+
+// Hàm GET_RAIN_LEVEL của game: 0 = tạnh, càng lớn mưa càng to. Chỉ gọi được từ bên trong script.
+#define HASH_GET_RAIN_LEVEL 0x96695E368AD855F3ULL
+static void      (*sRegister)(void *, void (*)(void));
+static void      (*sWait)(uint32_t);
+static void      (*sInit)(uint64_t);
+static uint64_t *(*sCall)(void);
+static volatile float gGameRain = -1.0f;          // -1 = chưa đọc được từ game
+
+static void weatherScript(void) {
+    int wet = -1;
+    for (;;) {
+        sInit(HASH_GET_RAIN_LEVEL);
+        const uint64_t *r = sCall();
+        float v = 0.0f;
+        if (r) memcpy(&v, r, sizeof(v));
+        gGameRain = MAX(0.0f, MIN(1.0f, v));
+        int now = gGameRain > 0.02f;
+        if (now != wet) { wet = now; @autoreleasepool { RainLog(@"thời tiết game: %@ (mức %.2f)", now ? @"MƯA" : @"tạnh", gGameRain); } }
+        sWait(200);
+    }
+}
+
+// Gọi lại được nhiều lần: ScriptHookV có thể nạp sau file này.
+static void hookWeather(void) {
+    static BOOL done;
+    if (done) return;
+    void *h = dlopen("@rpath/ScriptHookV.dylib", RTLD_NOLOAD | RTLD_NOW);
+    if (!h) h = RTLD_DEFAULT;
+    sRegister = (void (*)(void *, void (*)(void)))dlsym(h, "scriptRegister");
+    sWait = (void (*)(uint32_t))dlsym(h, "scriptWait");
+    sInit = (void (*)(uint64_t))dlsym(h, "nativeInit");
+    sCall = (uint64_t *(*)(void))dlsym(h, "nativeCall");
+    if (!sRegister || !sWait || !sInit || !sCall) return;
+    done = YES;
+    sRegister((void *)&gGameRain, weatherScript);
+    RainLog(@"đã nối ScriptHookV để đọc thời tiết");
+}
+
+#pragma mark - Dò mưa (chỉ dùng khi không đọc được thời tiết game)
 
 #define PROBE_N (96 * 54)
 
@@ -451,7 +493,7 @@ static void reloadConfig(void) {
 
 static void encodeRain(id<MTLCommandBuffer> cb, id<CAMetalDrawable> drawable) {
     gFrame++;
-    if (gFrame % 120 == 1) reloadConfig();
+    if (gFrame % 120 == 1) { reloadConfig(); hookWeather(); }
     id<MTLTexture> color = drawable.texture;
     if (!color || color.isFramebufferOnly || !(color.usage & MTLTextureUsageShaderWrite)) return;
     if (NSProcessInfo.processInfo.thermalState == NSProcessInfoThermalStateCritical) return;
@@ -466,9 +508,10 @@ static void encodeRain(id<MTLCommandBuffer> cb, id<CAMetalDrawable> drawable) {
     double now = CACurrentMediaTime();
     float dt = lastT > 0 ? (float)MIN(0.1, now - lastT) : 0.016f;
     lastT = now;
-    BOOL want = gForce || gRaining;
-    gRain = want ? MIN(1.0f, gRain + dt / 1.5f) : MAX(0.0f, gRain - dt / 4.0f);
-    BOOL probe = !gForce && gProbe != nil;
+    float level = gGameRain;                      // ưu tiên thời tiết game, không có mới đoán qua hình
+    float target = gForce ? 1.0f : level >= 0.0f ? (level > 0.02f ? MIN(1.0f, 0.4f + level) : 0.0f) : (gRaining ? 1.0f : 0.0f);
+    gRain = target > gRain ? MIN(target, gRain + dt / 1.5f) : MAX(target, gRain - dt / 4.0f);
+    BOOL probe = !gForce && level < 0.0f && gProbe != nil;
     BOOL draw = gRain > 0.001f;
     if (!probe && !draw) return;
 
