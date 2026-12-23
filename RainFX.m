@@ -3,7 +3,7 @@
 #import <Metal/Metal.h>
 #import <MetalKit/MetalKit.h>
 #import <QuartzCore/QuartzCore.h>
-#import <CoreGraphics/CoreGraphics.h>
+#import <objc/runtime.h>
 
 static NSString *const kRainShaderSource = @"\n"
 "#include <metal_stdlib>\n"
@@ -13,12 +13,14 @@ static NSString *const kRainShaderSource = @"\n"
 "    float time;\n"
 "    float intensity;\n"
 "    float2 resolution;\n"
-"};\n"
+"};
+"
 "\n"
 "struct VertexOut {\n"
 "    float4 position [[position]];\n"
 "    float2 uv;\n"
-"};\n"
+"};
+"
 "\n"
 "vertex VertexOut rainVertex(uint vid [[vertex_id]]) {\n"
 "    float2 pos[4] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(1, 1) };\n"
@@ -57,14 +59,14 @@ static NSString *const kRainShaderSource = @"\n"
 "            if (rnd > density) continue;\n"
 "            \n"
 "            float2 rnd2 = hash22(cellId);\n"
-"            float cycle = fract(t * (0.06 + rnd2.x * 0.07) + rnd2.y);\n"
-"            float slide = smoothstep(0.35, 1.0, cycle);\n"
+"            float cycle = fract(t * (0.065 + rnd2.x * 0.075) + rnd2.y);\n"
+"            float slide = smoothstep(0.32, 1.0, cycle);\n"
 "            \n"
 "            float wobble = sin(uv.y * 28.0 + rnd * 12.0) * 0.06 * slide;\n"
 "            float2 dropPos = offs + float2((rnd2.x - 0.5) * 0.55 + wobble, -0.35 + slide * 0.85);\n"
 "            float2 d = gv - dropPos;\n"
 "            \n"
-"            float radius = mix(0.16, 0.11, slide) * (0.7 + 0.5 * rnd);\n"
+"            float radius = mix(0.21, 0.14, slide) * (0.75 + 0.5 * rnd);\n"
 "            float2 stretched = float2(d.x, d.y * mix(1.0, 0.72, slide));\n"
 "            float dist = length(stretched);\n"
 "            \n"
@@ -72,17 +74,17 @@ static NSString *const kRainShaderSource = @"\n"
 "                float normDist = dist / radius;\n"
 "                float lens = sqrt(max(0.0, 1.0 - normDist * normDist));\n"
 "                float2 normal = (stretched / radius) * lens;\n"
-"                float edge = smoothstep(1.0, 0.65, normDist);\n"
-"                result.xy += normal * 0.035 * edge;\n"
+"                float edge = smoothstep(1.0, 0.55, normDist);\n"
+"                result.xy += normal * 0.048 * edge;\n"
 "                result.z = max(result.z, edge);\n"
 "            }\n"
 "            \n"
 "            if (slide > 0.05 && d.y < 0.0 && d.y > -slide * 0.85) {\n"
-"                float trailWidth = radius * 0.38 * (1.0 - abs(d.y) / (slide * 0.85));\n"
+"                float trailWidth = radius * 0.42 * (1.0 - abs(d.y) / (slide * 0.85));\n"
 "                if (abs(d.x) < trailWidth) {\n"
-"                    float tMask = smoothstep(trailWidth, 0.0, abs(d.x)) * 0.45;\n"
+"                    float tMask = smoothstep(trailWidth, 0.0, abs(d.x)) * 0.55;\n"
 "                    result.xy += float2(d.x * 0.04, 0.005) * tMask;\n"
-"                    result.z = max(result.z, tMask * 0.6);\n"
+"                    result.z = max(result.z, tMask * 0.65);\n"
 "                }\n"
 "            }\n"
 "        }\n"
@@ -94,24 +96,25 @@ static NSString *const kRainShaderSource = @"\n"
 "                             constant RainUniforms &u [[buffer(0)]]) {\n"
 "    if (u.intensity <= 0.001) return float4(0.0);\n"
 "    \n"
+"    // Phủ 2/3 màn hình (1/3 trái + 1/3 phải), chừa đúng 1/3 ở giữa cho xe\n"
 "    float edgeDist = abs(in.uv.x - 0.5) * 2.0;\n"
-"    float sideMask = smoothstep(0.28, 0.82, edgeDist);\n"
+"    float sideMask = smoothstep(0.16, 0.52, edgeDist);\n"
 "    if (sideMask <= 0.001) return float4(0.0);\n"
 "    \n"
 "    float activeDensity = sideMask * u.intensity;\n"
 "    \n"
-"    float3 layerLarge = rainLayer(in.uv, u.time, 11.0, activeDensity * 0.55);\n"
-"    float3 layerSmall = rainLayer(in.uv + float2(0.37, 0.19), u.time * 0.75, 22.0, activeDensity * 0.75);\n"
+"    float3 layerLarge = rainLayer(in.uv, u.time, 9.2, activeDensity * 0.72);\n"
+"    float3 layerSmall = rainLayer(in.uv + float2(0.37, 0.19), u.time * 0.8, 18.5, activeDensity * 0.88);\n"
 "    \n"
-"    float3 combined = layerLarge + layerSmall * 0.65;\n"
-"    float alpha = clamp(combined.z * u.intensity, 0.0, 0.85);\n"
+"    float3 combined = layerLarge + layerSmall * 0.72;\n"
+"    float alpha = clamp(combined.z * u.intensity, 0.0, 0.95);\n"
 "    if (alpha <= 0.01) return float4(0.0);\n"
 "    \n"
-"    float spec = clamp(length(combined.xy) * 26.0, 0.0, 1.0);\n"
-"    float rim = smoothstep(0.25, 0.95, spec);\n"
-"    float3 dropColor = mix(float3(0.72, 0.80, 0.88), float3(1.0, 0.98, 0.95), rim);\n"
+"    float spec = clamp(length(combined.xy) * 24.0, 0.0, 1.0);\n"
+"    float rim = smoothstep(0.20, 0.90, spec);\n"
+"    float3 dropColor = mix(float3(0.45, 0.55, 0.65), float3(1.0, 1.0, 1.0), rim);\n"
 "    \n"
-"    return float4(dropColor, alpha * (0.28 + 0.55 * rim));\n"
+"    return float4(dropColor, alpha * (0.48 + 0.50 * rim));\n"
 "}\n";
 
 typedef struct {
@@ -120,19 +123,91 @@ typedef struct {
     simd_float2 resolution;
 } RainUniforms;
 
-@interface AutoRainOverlayView : MTKView <MTKViewDelegate>
+static BOOL gAutoRainActive = NO;
+static CFTimeInterval gLastSampleTime = 0;
+static NSInteger gRainStreak = 0;
+static NSInteger gClearStreak = 0;
+
+static IMP orig_nextDrawable = NULL;
+
+static id<CAMetalDrawable> hooked_nextDrawable(id self, SEL _cmd) {
+    id<CAMetalDrawable> drawable = ((id<CAMetalDrawable>(*)(id, SEL))orig_nextDrawable)(self, _cmd);
+    if (!drawable) return nil;
+    
+    CFTimeInterval now = CACurrentMediaTime();
+    CAMetalLayer *layer = (CAMetalLayer *)self;
+    if (layer.bounds.size.width > 300 && (now - gLastSampleTime) >= 0.7) {
+        gLastSampleTime = now;
+        
+        if (!layer.framebufferOnly) {
+            id<MTLTexture> tex = drawable.texture;
+            if (tex && tex.width > 100 && tex.height > 100) {
+                NSUInteger sampleW = 8;
+                NSUInteger sampleH = 4;
+                NSUInteger startX = tex.width / 3;
+                NSUInteger startY = tex.height / 7;
+                
+                uint8_t pixels[8 * 4 * 4];
+                memset(pixels, 0, sizeof(pixels));
+                
+                MTLRegion region = MTLRegionMake2D(startX, startY, sampleW, sampleH);
+                [tex getBytes:pixels bytesPerRow:sampleW * 4 fromRegion:region mipmapLevel:0];
+                
+                float totalSat = 0, totalLum = 0, stormRainCount = 0;
+                int count = (int)(sampleW * sampleH);
+                for (int i = 0; i < count; i++) {
+                    float b = pixels[i * 4 + 0] / 255.0f;
+                    float g = pixels[i * 4 + 1] / 255.0f;
+                    float r = pixels[i * 4 + 2] / 255.0f;
+                    
+                    float maxC = fmaxf(r, fmaxf(g, b));
+                    float minC = fminf(r, fminf(g, b));
+                    float lum = 0.299f * r + 0.587f * g + 0.114f * b;
+                    float sat = (maxC > 0.001f) ? ((maxC - minC) / maxC) : 0.0f;
+                    
+                    totalSat += sat;
+                    totalLum += lum;
+                    
+                    // Tinh chỉnh khớp bảng màu QuantV RAIN (xám đục sat < 0.34) & THUNDER (xanh xám đậm B > G > R, sat < 0.46, lum < 0.66)
+                    BOOL isQuantVRain = (b >= r - 0.03f && sat < 0.34f && lum > 0.05f && lum < 0.72f);
+                    BOOL isQuantVThunder = (b > g && g >= r && sat < 0.46f && lum > 0.04f && lum < 0.66f);
+                    
+                    if (isQuantVRain || isQuantVThunder) {
+                        stormRainCount += 1.0f;
+                    }
+                }
+                
+                float avgSat = totalSat / count;
+                float avgLum = totalLum / count;
+                float overcast = stormRainCount / count;
+                
+                BOOL isRainSky = (overcast >= 0.58f && avgSat < 0.46f && avgLum > 0.04f && avgLum < 0.70f);
+                if (isRainSky) {
+                    gRainStreak++;
+                    gClearStreak = 0;
+                    if (gRainStreak >= 2) gAutoRainActive = YES;
+                } else {
+                    gClearStreak++;
+                    gRainStreak = 0;
+                    if (gClearStreak >= 2) gAutoRainActive = NO;
+                }
+            }
+        } else {
+            layer.framebufferOnly = NO;
+        }
+    }
+    return drawable;
+}
+
+@interface RainOverlayView : MTKView <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLCommandQueue> commandQueue;
 @property (nonatomic, strong) id<MTLRenderPipelineState> pipelineState;
 @property (nonatomic, assign) CFTimeInterval startTime;
 @property (nonatomic, assign) CFTimeInterval lastFrameTime;
-@property (nonatomic, assign) CFTimeInterval lastCheckTime;
-@property (nonatomic, assign) BOOL detectedRain;
 @property (nonatomic, assign) float currentIntensity;
-@property (nonatomic, assign) NSInteger rainConfirmStreak;
-@property (nonatomic, assign) NSInteger clearConfirmStreak;
 @end
 
-@implementation AutoRainOverlayView
+@implementation RainOverlayView
 
 - (instancetype)initWithFrame:(CGRect)frame {
     id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
@@ -146,11 +221,7 @@ typedef struct {
         self.delegate = self;
         self.startTime = CACurrentMediaTime();
         self.lastFrameTime = self.startTime;
-        self.lastCheckTime = self.startTime;
-        self.detectedRain = NO;
         self.currentIntensity = 0.0f;
-        self.rainConfirmStreak = 0;
-        self.clearConfirmStreak = 0;
         
         self.commandQueue = [dev newCommandQueue];
         NSError *err = nil;
@@ -173,152 +244,85 @@ typedef struct {
     return self;
 }
 
-- (void)analyzeScreenWeather {
-    UIWindow *win = self.window;
-    if (!win) return;
-    
-    CGSize winSize = win.bounds.size;
-    CGRect sampleRect = CGRectMake(winSize.width * 0.25, winSize.height * 0.12,
-                                   winSize.width * 0.50, winSize.height * 0.20);
-    
-    const int w = 6;
-    const int h = 6;
-    uint8_t rawData[w * h * 4];
-    memset(rawData, 0, sizeof(rawData));
-    
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(rawData, w, h, 8, w * 4, colorSpace,
-                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(colorSpace);
-    if (!ctx) return;
-    
-    BOOL prevHidden = self.hidden;
-    self.hidden = YES;
-    
-    CGContextScaleCTM(ctx, (CGFloat)w / sampleRect.size.width, (CGFloat)h / sampleRect.size.height);
-    CGContextTranslateCTM(ctx, -sampleRect.origin.x, -sampleRect.origin.y);
-    [win.layer renderInContext:ctx];
-    
-    self.hidden = prevHidden;
-    CGContextRelease(ctx);
-    
-    float totalSat = 0.0f;
-    float totalLum = 0.0f;
-    float coolToneCount = 0.0f;
-    const int pixelCount = w * h;
-    
-    for (int i = 0; i < pixelCount; i++) {
-        float r = rawData[i * 4 + 0] / 255.0f;
-        float g = rawData[i * 4 + 1] / 255.0f;
-        float b = rawData[i * 4 + 2] / 255.0f;
-        
-        float maxC = fmaxf(r, fmaxf(g, b));
-        float minC = fminf(r, fminf(g, b));
-        float lum = 0.299f * r + 0.587f * g + 0.114f * b;
-        float sat = (maxC > 0.001f) ? ((maxC - minC) / maxC) : 0.0f;
-        
-        totalSat += sat;
-        totalLum += lum;
-        if (b >= r - 0.04f && sat < 0.34f && lum > 0.08f && lum < 0.72f) {
-            coolToneCount += 1.0f;
-        }
-    }
-    
-    float avgSat = totalSat / pixelCount;
-    float avgLum = totalLum / pixelCount;
-    float overcastRatio = coolToneCount / pixelCount;
-    
-    BOOL looksLikeRain = (overcastRatio >= 0.62f && avgSat < 0.32f && avgLum > 0.07f && avgLum < 0.70f);
-    
-    if (looksLikeRain) {
-        self.rainConfirmStreak++;
-        self.clearConfirmStreak = 0;
-        if (self.rainConfirmStreak >= 2) {
-            self.detectedRain = YES;
-        }
-    } else {
-        self.clearConfirmStreak++;
-        self.rainConfirmStreak = 0;
-        if (self.clearConfirmStreak >= 2) {
-            self.detectedRain = NO;
-        }
-    }
-}
-
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
 
 - (void)drawInMTKView:(MTKView *)view {
     CFTimeInterval now = CACurrentMediaTime();
     float dt = (float)(now - self.lastFrameTime);
     self.lastFrameTime = now;
-    
-    if (now - self.lastCheckTime >= 0.8) {
-        self.lastCheckTime = now;
-        [self analyzeScreenWeather];
-    }
-    
-    if (self.detectedRain) {
-        self.currentIntensity = MIN(1.0f, self.currentIntensity + dt * 0.5f);
+
+    if (gAutoRainActive) {
+        self.currentIntensity = MIN(1.0f, self.currentIntensity + dt * 0.55f);
     } else {
         self.currentIntensity = MAX(0.0f, self.currentIntensity - (dt / 4.5f));
     }
-    
+
     if (self.currentIntensity <= 0.001f || !self.pipelineState) return;
-    
+
     MTLRenderPassDescriptor *rpd = view.currentRenderPassDescriptor;
     id<CAMetalDrawable> drawable = view.currentDrawable;
     if (!rpd || !drawable) return;
-    
+
     rpd.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
     rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
-    
+
     id<MTLCommandBuffer> cmdBuf = [self.commandQueue commandBuffer];
     id<MTLRenderCommandEncoder> enc = [cmdBuf renderCommandEncoderWithDescriptor:rpd];
     [enc setRenderPipelineState:self.pipelineState];
-    
+
     RainUniforms uniforms;
-    float flowBoost = self.detectedRain ? 1.0f : 1.75f;
+    float flowBoost = gAutoRainActive ? 1.0f : 1.75f;
     uniforms.time = (float)(now - self.startTime) * flowBoost;
     uniforms.intensity = self.currentIntensity;
     uniforms.resolution = (simd_float2){(float)view.drawableSize.width, (float)view.drawableSize.height};
-    
+
     [enc setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
     [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
     [enc endEncoding];
-    
+
     [cmdBuf presentDrawable:drawable];
     [cmdBuf commit];
 }
 
 @end
 
-static AutoRainOverlayView *gAutoRainView = nil;
+static RainOverlayView *gRainView = nil;
 
-static void setupAutoRainOverlay() {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        UIWindow *win = nil;
-        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-            if ([scene isKindOfClass:[UIWindowScene class]]) {
-                for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                    if (w.isKeyWindow) { win = w; break; }
-                }
+static void attachRainOverlayToKeyWindow() {
+    UIWindow *win = nil;
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if ([scene isKindOfClass:[UIWindowScene class]]) {
+            for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                if (w.isKeyWindow) { win = w; break; }
             }
         }
-        if (!win) win = [UIApplication sharedApplication].windows.firstObject;
-        if (!win || gAutoRainView) return;
+    }
+    if (!win) win = [UIApplication sharedApplication].windows.firstObject;
+    if (!win) return;
 
-        gAutoRainView = [[AutoRainOverlayView alloc] initWithFrame:win.bounds];
-        gAutoRainView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [win addSubview:gAutoRainView];
-    });
+    if (!gRainView) {
+        gRainView = [[RainOverlayView alloc] initWithFrame:win.bounds];
+        gRainView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    }
+
+    if (gRainView.superview != win) {
+        gRainView.frame = win.bounds;
+        [win addSubview:gRainView];
+    }
+    [win bringSubviewToFront:gRainView];
 }
 
 __attribute__((constructor))
-static void initializeAutoRainFX() {
-    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
-                                                      object:nil
-                                                       queue:[NSOperationQueue mainQueue]
-                                                  usingBlock:^(NSNotification *note) {
-        setupAutoRainOverlay();
-    }];
+static void initializeAutoMetalRainFX() {
+    Method m = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
+    if (m) {
+        orig_nextDrawable = method_setImplementation(m, (IMP)hooked_nextDrawable);
+    }
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        attachRainOverlayToKeyWindow();
+        [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(NSTimer *timer) {
+            attachRainOverlayToKeyWindow();
+        }];
+    });
 }
