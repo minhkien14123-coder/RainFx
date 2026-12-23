@@ -23,7 +23,7 @@ typedef struct {
 } RainParams;
 
 static RainParams gCfg = {
-    .amount = 1, .size = 1, .speed = 0.27f, .intensity = 1,
+    .amount = 1, .size = 1, .speed = 0.31f, .intensity = 1,
     .refraction = 0.035f, .lighting = 1, .trail = 0.6f, .coverage = 0.67f,
     .slant = 0.31f, .creep = 0.035f, .wiggle = 1,
     .top = 0.26f, .bottom = 0.14f,
@@ -47,7 +47,7 @@ struct Params {
     float slant; float creep; float wiggle; float top; float bottom;
     uint hud;
 };
-struct Drop { float nx; float ny; float m; float film; };
+struct Drop { float nx; float ny; float m; float film; float big; };
 constant float TAU = 6.2831853f;
 
 float hash12(float2 p) {
@@ -58,7 +58,7 @@ float hash12(float2 p) {
     a += d; b += d; c += d;
     return fract((a + b) * c);
 }
-Drop noDrop() { Drop d; d.nx = 0.0f; d.ny = 0.0f; d.m = 0.0f; d.film = 0.0f; return d; }
+Drop noDrop() { Drop d; d.nx = 0.0f; d.ny = 0.0f; d.m = 0.0f; d.film = 0.0f; d.big = 0.0f; return d; }
 Drop best(Drop a, Drop b) { if (b.m > a.m) return b; return a; }
 
 float vnoise(float2 v) {
@@ -129,9 +129,46 @@ Drop clingDrops(float2 pos, float cells, float t, float amt, float base, float e
     float rl = min(len, 1.0f);
     Drop d;
     d.film = 0.0f;
+    d.big = 0.0f;
     d.nx = dx / l0 * rl;
     d.ny = dy / l0 * rl;
     d.m = (1.0f - smoothstep(0.86f, 1.0f, len)) * smoothstep(0.0f, 0.012f, age) * (1.0f - smoothstep(0.70f, 1.0f, age)) * (0.70f + 0.30f * hash12(sid + float2(9.9f, 1.2f)));
+    return d;
+}
+
+// giọt bám TO: viền tròn mượt, trên thon dưới bầu, có bóng đổ nhẹ
+Drop bigDrops(float2 pos, float cells, float t, float amt, float density, float radius, float life, float rate) {
+    float2 q = pos * cells;
+    float col = floor(q.x);
+    float period = 2.5f + 2.5f * hash12(float2(col, cells));
+    float turn = t / period + hash12(float2(cells, col + 3.0f));
+    q.y -= (floor(turn) + smoothstep(0.30f, 1.0f, fract(turn))) * period * rate * cells;
+    float2 id = floor(q);
+    float2 f = q - id;
+    float cyc = t / life + hash12(id + float2(1.7f, 9.2f));
+    float k = floor(cyc);
+    float age = cyc - k;
+    float2 sid = id + float2(fmod(k, 61.0f) * 13.0f, fmod(k, 47.0f) * 7.0f);
+    if (hash12(sid) >= density * amt) return noDrop();
+    float h = hash12(sid + float2(2.1f, 4.4f));
+    float r = radius * (0.70f + 0.30f * h) * (1.0f - 0.15f * smoothstep(0.5f, 1.0f, age));
+    float dx = (f.x - 0.40f - 0.20f * hash12(sid + float2(8.3f, 1.1f))) / r;
+    float dy = (f.y - 0.40f - 0.20f * hash12(sid + float2(3.9f, 6.7f))) / r;
+    if (dx * dx + dy * dy > 4.0f) return noDrop();
+    float ax = dx * (1.12f + 0.16f * hash12(sid + float2(6.6f, 0.4f))) * (1.0f + 0.22f * clamp(-dy, 0.0f, 1.0f));
+    float ay = dy * (dy < 0.0f ? 0.82f : 1.0f);
+    float th = atan2(ay, ax);
+    float len = sqrt(ax * ax + ay * ay) * (1.0f + 0.035f * sin(2.0f * th + 40.0f * h) + 0.025f * sin(3.0f * th + 90.0f * h));
+    float fade = smoothstep(0.0f, 0.012f, age) * (1.0f - smoothstep(0.75f, 1.0f, age));
+    Drop d;
+    d.nx = ax; d.ny = ay; d.film = 0.0f; d.big = 1.0f;
+    d.m = (1.0f - smoothstep(0.91f, 1.03f, len)) * fade;
+    if (d.m <= 0.0f) {
+        float sx = ax - 0.06f;
+        float sy = ay - 0.22f;
+        d.film = 2.0f;
+        d.m = 0.27f * (1.0f - smoothstep(0.80f, 1.30f, sqrt(sx * sx + sy * sy))) * fade;
+    }
     return d;
 }
 
@@ -170,13 +207,14 @@ Drop runDrops(float2 pos, float cols, float t, float speed, float density, float
     float dy = (y - head) / r;
     float a = dy / (dy < 0.0f ? 1.55f : 1.10f);
     float len = sqrt(dx * dx + a * a);
-    len *= 0.72f + 0.56f * vnoise(float2(dx, a) * 1.9f + float2(h1 * 31.0f, h2 * 77.0f));
+    len *= 0.93f + 0.14f * vnoise(float2(dx, a) * 1.2f + float2(h1 * 31.0f, h2 * 77.0f));
     float l0 = max(sqrt(dx * dx + dy * dy), 0.001f);
     Drop d;
     d.nx = dx / l0 * min(len, 1.0f);
     d.ny = dy / l0 * min(len, 1.0f);
     d.film = 0.0f;
-    d.m = (1.0f - smoothstep(0.84f, 1.0f, len)) * fade;
+    d.big = 1.0f;
+    d.m = (1.0f - smoothstep(0.88f, 1.02f, len)) * fade;
 
     float tail = trail * (0.20f + 0.60f * hash12(sid + float2(1.3f, 5.9f)));   // vệt dài ngắn khác nhau
     float behind = (head - y) / max(tail, 0.02f);
@@ -188,9 +226,10 @@ Drop runDrops(float2 pos, float cols, float t, float speed, float density, float
         wipe = max(wipe, (1.0f - smoothstep(r * 0.8f, r * 1.5f, fabs(off))) * (1.0f - smoothstep(0.6f, 1.0f, behind)) * fade);
         Drop f;
         f.film = 1.0f;
+        f.big = 0.0f;
         f.nx = clamp(across, -1.0f, 1.0f);
         f.ny = 0.0f;
-        f.m = 0.65f * inside * (1.0f - behind * behind) * smoothstep(0.38f, 0.66f, vnoise(float2(y * 24.0f, h1 * 29.0f)) + 0.20f * (1.0f - behind)) * fade;   // vệt đứt đoạn
+        f.m = (radius > 0.018f ? 0.85f : 0.65f) * inside * (1.0f - behind * behind) * smoothstep(0.38f, 0.66f, vnoise(float2(y * 24.0f, h1 * 29.0f)) + 0.20f * (1.0f - behind)) * fade;   // vệt đứt đoạn
         if (f.m > d.m) d = f;
 
         float bi = floor(y / 0.017f);
@@ -202,6 +241,7 @@ Drop runDrops(float2 pos, float cols, float t, float speed, float density, float
             float bl = sqrt(bx * bx + by * by) * (0.70f + 0.60f * vnoise(float2(bx, by) * 1.8f + float2(bi, h1 * 19.0f)));
             Drop bead;
             bead.film = 0.0f;
+            bead.big = 0.0f;
             bead.nx = bx;
             bead.ny = by;
             bead.m = (1.0f - smoothstep(0.75f, 1.0f, bl)) * fade * (1.0f - 0.5f * behind);
@@ -240,17 +280,19 @@ Drop sideField(float2 uv, float side, constant Params &p) {
     // hạt bám bò lệch lung tung
     float2 bent = float2(pos.x - p.wiggle * 0.016f * (vnoise(pos * 9.0f + float2(23.0f, 5.0f)) - 0.5f), pos.y);
     Drop d = noDrop();
-    d = best(d, clingDrops(bent, 80.0f * inv, t, wet, 0.34f, 0.60f, 0.17f, 6.0f, 1.6f * flow_v));
-    d = best(d, clingDrops(bent + float2(0.43f, 0.13f), 62.0f * inv, t, wet, 0.26f, 0.45f, 0.17f, 7.0f, 1.75f * flow_v));
-    d = best(d, clingDrops(bent + float2(0.31f, 0.57f), 48.0f * inv, t, wet, 0.30f, 0.45f, 0.17f, 8.0f, 1.6f * flow_v));
+    d = best(d, clingDrops(bent, 80.0f * inv, t, wet, 0.17f, 0.34f, 0.17f, 6.0f, 1.6f * flow_v));
+    d = best(d, clingDrops(bent + float2(0.43f, 0.13f), 62.0f * inv, t, wet, 0.13f, 0.26f, 0.17f, 7.0f, 1.75f * flow_v));
+    d = best(d, clingDrops(bent + float2(0.31f, 0.57f), 48.0f * inv, t, wet, 0.17f, 0.26f, 0.17f, 8.0f, 1.6f * flow_v));
     d = best(d, clingDrops(bent + float2(0.53f, 0.27f), 23.0f * inv, t, wet, 0.36f, 0.0f, 0.19f, 10.0f, 1.15f * flow_v));
-    d = best(d, clingDrops(bent + float2(0.19f, 0.71f), 12.0f * inv, t, wet, 0.24f, 0.0f, 0.20f, 12.0f, 0.65f * flow_v));
-    d = best(d, clingDrops(bent + float2(0.81f, 0.43f), 6.5f * inv, t, wet, 0.11f, 0.0f, 0.20f, 9.0f, 0.50f * flow_v));
+    d = best(d, bigDrops(pos + float2(0.19f, 0.71f), 12.0f * inv, t, wet, 0.20f, 0.18f, 12.0f, 0.65f * flow_v));
+    d = best(d, bigDrops(pos + float2(0.81f, 0.43f), 6.5f * inv, t, wet, 0.09f, 0.14f, 9.0f, 0.50f * flow_v));
     float flow = min(amt, 1.5f);
     float wipe = 0.0f;
     Drop run = runDrops(pos, 8.0f * inv, t, p.speed, 0.72f * flow, 0.0130f * p.size, p.trail, p.wiggle, wipe);
     run = best(run, runDrops(pos + float2(0.047f, 0.0f), 12.0f * inv, t + 1.9f, p.speed, 0.58f * flow, 0.0098f * p.size, p.trail, p.wiggle, wipe));
     run = best(run, runDrops(pos + float2(0.021f, 0.0f), 5.0f * inv, t + 4.3f, 0.8f * p.speed, 0.62f * flow, 0.0165f * p.size, p.trail, p.wiggle, wipe));
+    // giọt trượt BỰ: ít, khựng rồi tụt, kéo vệt dài và cuốn các hạt trên đường đi
+    run = best(run, runDrops(pos + float2(0.113f, 0.0f), 5.5f * inv, t + 7.7f, 0.65f * p.speed, 0.80f * flow, 0.019f * p.size, 1.25f * p.trail, 1.4f * p.wiggle, wipe));
     d.m *= 1.0f - 0.80f * wipe;
     d = best(d, run);
     d.m *= area * p.rain;
@@ -275,6 +317,27 @@ Drop dropField(float2 uv, constant Params &p) {
 float3 shade(SrcTex src, float2 uv, Drop d, float3 base, constant Params &p) {
     float rl = min(sqrt(d.nx * d.nx + d.ny * d.ny), 1.0f);
     float alpha = clamp(d.m * p.intensity, 0.0f, 1.0f);
+    if (d.film > 1.5f) return base * (1.0f - alpha);
+    if (d.big > 0.5f) {
+        // thấu kính mượt: ảnh lộn ngược, mép tối mảnh, đáy hắt sáng, 2 đốm sáng gọn
+        float bend = p.refraction * (0.9f + 1.6f * rl * rl);
+        float3 c = sampleSrc(src, uv + float2(-d.nx * bend / p.aspect, -d.ny * bend), 0.5f);
+        float3 sky = sampleSrc(src, float2(uv.x - d.nx * 0.08f, 0.22f - d.ny * 0.08f), 4.0f);
+        float rim = smoothstep(0.66f, 0.98f, rl);
+        float upper = clamp(0.55f - 0.65f * d.ny, 0.0f, 1.0f);
+        c = mix(c, sky, 0.14f * p.lighting) * 1.08f + float3(0.018f, 0.021f, 0.027f) * p.lighting;
+        c = c * (1.0f - rim * (0.25f + 0.50f * upper));
+        float low = smoothstep(0.05f, 0.80f, d.ny + 0.20f * d.nx) * smoothstep(0.30f, 0.72f, rl) * (1.0f - smoothstep(0.80f, 0.97f, rl));
+        c = c + (sky * 0.55f + float3(0.16f, 0.18f, 0.21f)) * (low * p.lighting);
+        float hx = d.nx + 0.34f;
+        float hy = d.ny + 0.42f;
+        float g1 = 1.0f - smoothstep(0.07f, 0.19f, sqrt(hx * hx + hy * hy * 1.6f));
+        float kx = d.nx - 0.30f;
+        float ky = d.ny - 0.48f;
+        float g2 = 1.0f - smoothstep(0.02f, 0.10f, sqrt(kx * kx + ky * ky));
+        c = c + float3(0.62f, 0.66f, 0.72f) * ((g1 + 0.45f * g2) * p.lighting);
+        return mix(base, c, alpha);
+    }
     if (d.film > 0.5f) {
         float2 of = float2(-d.nx * p.refraction * 0.9f / p.aspect, -0.004f);
         float3 cf = sampleSrc(src, uv + of, 0.0f);
@@ -286,8 +349,8 @@ float3 shade(SrcTex src, float2 uv, Drop d, float3 base, constant Params &p) {
         return mix(base, cf, alpha);
     }
     float2 g = float2(uv.x * p.aspect, uv.y) * 210.0f;
-    float gx = d.nx + 0.55f * (vnoise(g) - 0.5f);
-    float gy = d.ny + 0.55f * (vnoise(g + float2(19.3f, 7.1f)) - 0.5f);
+    float gx = d.nx + 0.22f * (vnoise(g) - 0.5f);
+    float gy = d.ny + 0.22f * (vnoise(g + float2(19.3f, 7.1f)) - 0.5f);
     float2 o1 = float2(-gx * p.refraction * 2.1f / p.aspect, -gy * p.refraction * 2.1f);
     float3 c1 = sampleSrc(src, uv + o1, 1.0f);
     float3 sky = sampleSrc(src, float2(uv.x - gx * 0.10f, 0.22f - gy * 0.10f), 4.0f);
