@@ -11,21 +11,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig & iPhoneOS SDK
-        run: |
-          curl -fSL https://ziglang.org -o zig.tar.xz
-          tar -xf zig.tar.xz
-          sudo mv zig-linux-x86_64-0.13.0/zig /usr/local/bin/
-          sudo mv zig-linux-x86_64-0.13.0/lib /usr/local/bin/
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v1
+        with:
+          version: 0.13.0
 
-          curl -fSL https://github.com -o sdk.tar.xz
-          tar -xf sdk.tar.xz
+      - name: Download iPhoneOS SDK
+        run: |
+          git clone --depth 1 https://github.com
 
       - name: Compile RainFX.dylib
         run: |
+          SDK_DIR=$(find iOS-SDKs -maxdepth 1 -name "iPhoneOS*.sdk" | sort -V | tail -n 1)
           zig cc -target aarch64-ios \
-            -isysroot iPhoneOS16.5.sdk \
-            -F iPhoneOS16.5.sdk/System/Library/Frameworks \
+            -isysroot "$SDK_DIR" \
+            -F "$SDK_DIR/System/Library/Frameworks" \
             -shared -fobjc-arc \
             -framework Foundation \
             -framework UIKit \
