@@ -16,16 +16,21 @@ jobs:
         with:
           repository: xybp888/iOS-SDKs
           path: sdk_repo
+          fetch-depth: 1
 
       - name: Install Zig & Compile RainFX.dylib
         run: |
           sudo snap install zig --classic --beta
-          SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS*.sdk" | sort -V | tail -n 1)
+          SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS16*.sdk" | sort -V | tail -n 1)
+          if [ -z "$SDK_DIR" ]; then
+            SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS*.sdk" | sort -V | tail -n 1)
+          fi
           zig cc -target aarch64-ios \
             -isysroot "$SDK_DIR" \
             -I "$SDK_DIR/usr/include" \
             -L "$SDK_DIR/usr/lib" \
             -F "$SDK_DIR/System/Library/Frameworks" \
+            -F "$SDK_DIR/System/Library/PrivateFrameworks" \
             -shared -fobjc-arc \
             -framework Foundation \
             -framework UIKit \
