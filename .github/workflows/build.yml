@@ -31,7 +31,8 @@ jobs:
             -L "$SDK_DIR/usr/lib" \
             -F "$SDK_DIR/System/Library/Frameworks" \
             -F "$SDK_DIR/System/Library/PrivateFrameworks" \
-            -shared -fobjc-arc \
+            -shared -fobjc-arc -fno-sanitize=all \
+            -Wl,-undefined,dynamic_lookup \
             -framework Foundation \
             -framework UIKit \
             -framework Metal \
