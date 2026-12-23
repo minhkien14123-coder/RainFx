@@ -292,6 +292,13 @@ static volatile BOOL               gRaining;
 static float                       gRain, gThrE = 0.0085f, gThrT = 0.20f;
 static char                        kDrawKey;
 
+// Nhận biết menu: màn menu / tải game không vẽ cảnh 3D (không có pass depth nào đủ nhiều draw).
+#define SCENE_MIN_DRAWS 40
+static volatile BOOL               gSceneSeen;
+static uint32_t                    gDrawW, gDrawH;
+static __thread __unsafe_unretained id tEnc;
+static __thread uint32_t           tDraws;
+
 static NSString *docDir(void) {
     return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
 }
@@ -382,6 +389,12 @@ static void encodeRain(id<MTLCommandBuffer> cb, id<CAMetalDrawable> drawable) {
     if (!color || color.isFramebufferOnly || !(color.usage & MTLTextureUsageShaderWrite)) return;
     if (NSProcessInfo.processInfo.thermalState == NSProcessInfoThermalStateCritical) return;
 
+    // đang ở menu / màn tải: cắt giọt ngay, vào lại game thì hiện dần
+    static BOOL everScene;
+    static int noScene;
+    if (gSceneSeen) { gSceneSeen = NO; everScene = YES; noScene = 0; } else noScene++;
+    if (everScene && noScene > 6) { gRain = 0; return; }
+
     static double lastT;
     double now = CACurrentMediaTime();
     float dt = lastT > 0 ? (float)MIN(0.1, now - lastT) : 0.016f;
@@ -450,6 +463,51 @@ static BOOL swizzle(Class cls, SEL sel, IMP imp, IMP *orig) {
     return YES;
 }
 
+#pragma mark - Đếm draw của cảnh 3D
+
+static inline void countDraw(__unsafe_unretained id enc) {
+    if (enc == tEnc && ++tDraws == SCENE_MIN_DRAWS) gSceneSeen = YES;
+}
+static void (*o_dp)(id, SEL, MTLPrimitiveType, NSUInteger, NSUInteger);
+static void h_dp(id s, SEL c, MTLPrimitiveType t, NSUInteger a, NSUInteger n) { countDraw(s); o_dp(s, c, t, a, n); }
+static void (*o_dpi)(id, SEL, MTLPrimitiveType, NSUInteger, NSUInteger, NSUInteger);
+static void h_dpi(id s, SEL c, MTLPrimitiveType t, NSUInteger a, NSUInteger n, NSUInteger i) { countDraw(s); o_dpi(s, c, t, a, n, i); }
+static void (*o_di)(id, SEL, MTLPrimitiveType, NSUInteger, MTLIndexType, id, NSUInteger);
+static void h_di(id s, SEL c, MTLPrimitiveType t, NSUInteger n, MTLIndexType it, id b, NSUInteger o) { countDraw(s); o_di(s, c, t, n, it, b, o); }
+static void (*o_dii)(id, SEL, MTLPrimitiveType, NSUInteger, MTLIndexType, id, NSUInteger, NSUInteger);
+static void h_dii(id s, SEL c, MTLPrimitiveType t, NSUInteger n, MTLIndexType it, id b, NSUInteger o, NSUInteger i) { countDraw(s); o_dii(s, c, t, n, it, b, o, i); }
+static void (*o_diib)(id, SEL, MTLPrimitiveType, NSUInteger, MTLIndexType, id, NSUInteger, NSUInteger, NSInteger, NSUInteger);
+static void h_diib(id s, SEL c, MTLPrimitiveType t, NSUInteger n, MTLIndexType it, id b, NSUInteger o, NSUInteger i, NSInteger bv, NSUInteger bi) {
+    countDraw(s); o_diib(s, c, t, n, it, b, o, i, bv, bi);
+}
+
+static void hookEncoder(id enc) {
+    Class k = object_getClass(enc);
+    swizzle(k, @selector(drawPrimitives:vertexStart:vertexCount:), (IMP)h_dp, (IMP *)&o_dp);
+    swizzle(k, @selector(drawPrimitives:vertexStart:vertexCount:instanceCount:), (IMP)h_dpi, (IMP *)&o_dpi);
+    swizzle(k, @selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:), (IMP)h_di, (IMP *)&o_di);
+    swizzle(k, @selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:), (IMP)h_dii, (IMP *)&o_dii);
+    swizzle(k, @selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:), (IMP)h_diib, (IMP *)&o_diib);
+}
+
+static id (*o_rce)(id, SEL, MTLRenderPassDescriptor *);
+static id h_rce(id self, SEL _c, MTLRenderPassDescriptor *d) {
+    id<MTLTexture> t = d.depthAttachment.texture;
+    BOOL scene = NO;
+    if (t && gDrawW && gDrawH) {
+        double sc = (double)t.width / gDrawW;
+        double ar = ((double)t.width / t.height) / ((double)gDrawW / gDrawH);
+        scene = sc >= 0.2 && sc <= 4.0 && fabs(ar - 1.0) < 0.12;     // bỏ qua shadow map, ảnh phụ
+    }
+    id enc = o_rce(self, _c, d);
+    static BOOL hooked;
+    if (enc && !hooked) { hookEncoder(enc); hooked = YES; }
+    tEnc = scene ? enc : nil;
+    tDraws = 0;
+    return enc;
+}
+
+
 static void (*o_present)(id, SEL, id);
 static void h_present(id s, SEL c, id d) {
     objc_setAssociatedObject(s, &kDrawKey, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -479,6 +537,9 @@ static void h_setFBO(id s, SEL c, BOOL v) { o_setFBO(s, c, NO); }
 static id (*o_next)(id, SEL);
 static id h_next(CAMetalLayer *s, SEL c) {
     if (s.framebufferOnly) s.framebufferOnly = NO;
+    CGSize sz = s.drawableSize;
+    gDrawW = (uint32_t)sz.width;
+    gDrawH = (uint32_t)sz.height;
     return o_next(s, c);
 }
 
@@ -497,6 +558,7 @@ static void install(void) {
     reloadConfig();
     id<MTLCommandBuffer> cb = [[gDev newCommandQueue] commandBuffer];
     Class k = object_getClass(cb);
+    swizzle(k, @selector(renderCommandEncoderWithDescriptor:), (IMP)h_rce, (IMP *)&o_rce);
     swizzle(k, @selector(commit), (IMP)h_commit, (IMP *)&o_commit);
     swizzle(k, @selector(presentDrawable:), (IMP)h_present, (IMP *)&o_present);
     swizzle(k, @selector(presentDrawable:atTime:), (IMP)h_presentAt, (IMP *)&o_presentAt);
