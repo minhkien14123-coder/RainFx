@@ -1,4 +1,4 @@
-name: Build RainFX.dylib
+name: Build RainFX.dylib (Fast Ubuntu)
 
 on:
   push:
@@ -7,17 +7,26 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest‎
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Zig & iPhoneOS SDK
+        run: |
+          wget -q https://ziglang.org
+          tar -xf zig-linux-x86_64-0.13.0.tar.xz
+          sudo mv zig-linux-x86_64-0.13.0/zig /usr/local/bin/
+          sudo mv zig-linux-x86_64-0.13.0/lib /usr/local/bin/
+          
+          wget -q https://github.com
+          tar -xf iPhoneOS16.5.sdk.tar.xz
+
       - name: Compile RainFX.dylib
         run: |
-          clang -arch arm64 \
-            -isysroot $(xcrun --sdk iphoneos --show-sdk-path) \
-            -miphoneos-version-min=14.0 \
-            -dynamiclib \
-            -fobjc-arc \
+          zig cc -target aarch64-ios \
+            -isysroot iPhoneOS16.5.sdk \
+            -F iPhoneOS16.5.sdk/System/Library/Frameworks \
+            -shared -fobjc-arc \
             -framework Foundation \
             -framework UIKit \
             -framework Metal \
