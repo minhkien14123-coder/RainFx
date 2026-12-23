@@ -1,4 +1,4 @@
-name: Build RainFX.dylib (Stable Zig 0.13)
+name: Build RainFX.dylib (Native Clang + LLD)
 
 on:
   push:
@@ -18,25 +18,25 @@ jobs:
           path: sdk_repo
           fetch-depth: 1
 
-      - name: Install Stable Zig 0.13.0 & Compile
+      - name: Install Clang & Compile RainFX.dylib
         run: |
-          ZIG_VER="0.13.0"
-          curl -fSL "https://ziglang.org{ZIG_VER}/zig-linux-x86_64-${ZIG_VER}.tar.xz" -o zig.tar.xz
-          tar -xf zig.tar.xz
-          export PATH="$PWD/zig-linux-x86_64-${ZIG_VER}:$PATH"
-
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld
+          
           SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS16*.sdk" | sort -V | tail -n 1)
           if [ -z "$SDK_DIR" ]; then
             SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS*.sdk" | sort -V | tail -n 1)
           fi
 
-          zig cc -target aarch64-ios \
+          clang -target arm64-apple-ios14.0 \
+            -fuse-ld=lld \
             -isysroot "$SDK_DIR" \
             -I "$SDK_DIR/usr/include" \
             -L "$SDK_DIR/usr/lib" \
             -F "$SDK_DIR/System/Library/Frameworks" \
             -F "$SDK_DIR/System/Library/PrivateFrameworks" \
-            -shared -fobjc-arc -fno-sanitize=all \
+            -shared -fobjc-arc \
+            -Wl,-platform_version,ios,14.0,16.5 \
             -Wl,-undefined,dynamic_lookup \
             -framework Foundation \
             -framework UIKit \
