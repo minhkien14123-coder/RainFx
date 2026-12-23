@@ -1,6 +1,7 @@
 // RainFX.m: giọt mưa trên màn hình cho game Metal/iOS (ARM64). Chạy riêng hoặc chung với SSR.m.
 // Kiểu 1 = NFS, 2 = Racing, 3 = kính lái (vùng cố định, nhìn từ trong xe), 4 = bám (chỉ ở hai mép, giữa sạch, nước chảy toả ra).
 // Build: -fobjc-arc, framework Foundation UIKit Metal QuartzCore
+// Mặc định tự dò mưa. Muốn luôn mưa: thêm "Force Enable=true" vào Documents/rain.ini.
 // Nút trên màn hình đổi kiểu. Chỉnh thêm: Documents/rain.ini. Log: Documents/rain.log
 
 #import <Foundation/Foundation.h>
@@ -299,9 +300,9 @@ Drop wanderDrops(float2 pos, float cells, float t, float speed, float density, f
     float2 hr = rel - dir * sh - side * vh;
     float a = dot(hr, tg) / radius;
     float b = dot(hr, nr) / radius;
-    a /= a < 0.0f ? 1.55f : 1.05f;
+    a /= 1.12f;
     float len = sqrt(a * a + b * b);
-    len *= 0.68f + 0.64f * vnoise(float2(a, b) * 1.7f + float2(h1 * 31.0f, h2 * 77.0f));
+    len *= 0.58f + 0.84f * vnoise(float2(a, b) * 1.9f + float2(h1 * 31.0f, h2 * 77.0f));
     float hl = max(length(hr), 0.001f);
     Drop d;
     d.kind = 1.0f;
@@ -313,30 +314,20 @@ Drop wanderDrops(float2 pos, float cells, float t, float speed, float density, f
     float behind = (sh - s) / reach;
     if (s > 0.0f && behind > 0.0f && behind < 1.0f) {
         float vs = flowPath(s, L, bend, h1);
-        float w = radius * (0.46f + 0.24f * vnoise(float2(s * 16.0f, h2 * 41.0f))) * (1.0f - 0.55f * behind);
-        float across = (v - vs) / w;
-        float broken = smoothstep(-0.12f + 0.62f * behind, 0.08f + 0.62f * behind, vnoise(float2(s * 17.0f, h1 * 29.0f)));
-        wipe = max(wipe, (1.0f - smoothstep(radius * 0.7f, radius * 1.3f, fabs(v - vs))) * (1.0f - smoothstep(0.6f, 1.0f, behind)) * fade);
-        Drop film;
-        film.kind = 1.0f;
-        film.nx = side.x * clamp(across, -1.0f, 1.0f);
-        film.ny = side.y * clamp(across, -1.0f, 1.0f);
-        film.m = 1.0f * broken * (1.0f - behind * behind * behind) * (1.0f - smoothstep(0.55f, 1.0f, fabs(across))) * fade;
-        d = best(d, film);
-
-        float bi = floor(s / 0.058f);
+        wipe = max(wipe, (1.0f - smoothstep(radius * 0.6f, radius * 1.1f, fabs(v - vs))) * (1.0f - smoothstep(0.3f, 1.0f, behind)) * fade);
+        float bi = floor(s / 0.075f);
         float bh = hash12(sid + float2(bi, 12.0f));
-        if (bh < 0.40f && behind > 0.30f) {
-            float bs = (bi + 0.3f + 0.7f * bh) * 0.058f;
-            float bv = flowPath(bs, L, bend, h1) + (bh - 0.27f) * radius * 1.8f;
-            float br = radius * (0.22f + 0.65f * bh);
+        if (bh < 0.45f) {
+            float bs = (bi + 0.2f + 1.3f * bh) * 0.075f;
+            float bv = flowPath(bs, L, bend, h1) + (hash12(sid + float2(bi, 31.0f)) - 0.5f) * radius * 3.0f;
+            float br = radius * (0.16f + 0.45f * bh);
             float2 bp = (dir * (s - bs) + side * (v - bv)) / br;
-            float bl = length(bp) * (0.70f + 0.60f * vnoise(bp * 1.8f + float2(bi, h1 * 19.0f)));
+            float bl = length(bp) * (0.65f + 0.70f * vnoise(bp * 1.8f + float2(bi, h1 * 19.0f)));
             Drop bead;
             bead.kind = 1.0f;
             bead.nx = bp.x;
             bead.ny = bp.y;
-            bead.m = (1.0f - smoothstep(0.80f, 1.0f, bl)) * (1.0f - 0.5f * behind) * step(bs, sh - radius) * fade;
+            bead.m = (1.0f - smoothstep(0.80f, 1.0f, bl)) * step(bs, sh - radius) * fade;
             d = best(d, bead);
         }
     }
@@ -369,17 +360,19 @@ Drop dropField(float2 uv, constant Params &p) {
         float area = edgeMask(uv, p);
         if (area <= 0.0f) return noDrop();
         float k = amt * (0.55f + 0.90f * vnoise(pos * 5.0f));
-        d = best(d, clingDrops(pos, 46.0f * inv, t, 0.30f * k, 0.15f, 7.0f));
-        d = best(d, clingDrops(pos + float2(0.53f, 0.27f), 25.0f * inv, t, 0.27f * k, 0.18f, 10.0f));
-        d = best(d, clingDrops(pos + float2(0.19f, 0.71f), 13.0f * inv, t, 0.18f * k, 0.19f, 12.0f));
-        d = best(d, clingDrops(pos + float2(0.81f, 0.43f), 7.0f * inv, t, 0.09f * k, 0.20f, 9.0f));
+        float clump = smoothstep(0.52f, 0.80f, vnoise(pos * 9.0f + float2(4.0f, 11.0f)));   // hạt li ti tụ từng cụm
+        d = best(d, clingDrops(pos, 80.0f * inv, t, (0.20f + 0.65f * clump) * k, 0.17f, 6.0f));
+        d = best(d, clingDrops(pos + float2(0.31f, 0.57f), 48.0f * inv, t, (0.20f + 0.45f * clump) * k, 0.17f, 8.0f));
+        d = best(d, clingDrops(pos + float2(0.53f, 0.27f), 23.0f * inv, t, 0.34f * k, 0.19f, 10.0f));
+        d = best(d, clingDrops(pos + float2(0.19f, 0.71f), 12.0f * inv, t, 0.24f * k, 0.20f, 12.0f));
+        d = best(d, clingDrops(pos + float2(0.81f, 0.43f), 6.5f * inv, t, 0.11f * k, 0.20f, 9.0f));
         float flow = min(amt, 1.5f);
         float mid = 0.5f * p.aspect;
         float wipe = 0.0f;
-        Drop run = wanderDrops(pos, 3.4f * inv, t, p.speed, 0.62f * flow, 0.062f, p.trail, mid, wipe);
-        run = best(run, wanderDrops(pos + float2(0.41f, 0.63f), 4.6f * inv, t, p.speed, 0.55f * flow, 0.060f, p.trail, mid + 0.41f, wipe));
-        run = best(run, wanderDrops(pos + float2(0.73f, 0.17f), 6.8f * inv, t, 1.2f * p.speed, 0.42f * flow, 0.058f, p.trail, mid + 0.73f, wipe));
-        d.m *= 1.0f - 0.95f * wipe;
+        Drop run = wanderDrops(pos, 3.6f * inv, t, 0.8f * p.speed, 0.40f * flow, 0.042f, p.trail, mid, wipe);
+        run = best(run, wanderDrops(pos + float2(0.41f, 0.63f), 5.0f * inv, t, 0.8f * p.speed, 0.34f * flow, 0.045f, p.trail, mid + 0.41f, wipe));
+        run = best(run, wanderDrops(pos + float2(0.73f, 0.17f), 7.5f * inv, t, p.speed, 0.28f * flow, 0.048f, p.trail, mid + 0.73f, wipe));
+        d.m *= 1.0f - 0.70f * wipe;
         d = best(d, run);
         weight = area;
     } else if (p.mode == 3u) {
@@ -408,10 +401,10 @@ float3 shade(SrcTex src, float2 uv, Drop d, float3 base, constant Params &p) {
         float3 sky = sampleSrc(src, float2(uv.x - gx * 0.10f, 0.22f - gy * 0.10f), 4.0f);
         float edge = smoothstep(0.52f, 0.98f, rl);
         float top = clamp(0.55f - 0.80f * gy - 0.30f * gx, 0.0f, 1.0f);
-        c1 = mix(c1, sky, 0.22f * p.lighting);
+        c1 = mix(c1, sky, 0.28f * p.lighting) + float3(0.022f, 0.024f, 0.028f) * p.lighting;
         c1 = c1 * (1.04f - 0.66f * edge * top);
         float low = smoothstep(-0.10f, 0.85f, gy + 0.35f * gx) * smoothstep(0.20f, 0.70f, rl);
-        c1 = c1 + (sky * 0.75f + float3(0.075f, 0.082f, 0.094f)) * (low * p.lighting);
+        c1 = c1 + (sky * 0.95f + float3(0.115f, 0.125f, 0.140f)) * (low * p.lighting);
         float ax = gx + 0.30f;
         float ay = gy + 0.42f;
         float gl = (1.0f - smoothstep(0.04f, 0.20f, sqrt(ax * ax + ay * ay))) * smoothstep(0.35f, 0.70f, vnoise(g * 0.45f));
@@ -494,7 +487,7 @@ static id<MTLComputePipelineState> gPSO, gProbe;
 static id<MTLBuffer>               gProbeBuf[3];
 static id<MTLTexture>              gScratch;
 static uint32_t                    gFrame;
-static BOOL                        gHooked, gForce = YES, gButton = YES;
+static BOOL                        gHooked, gForce = NO, gButton = YES;   // gForce = NO: tự bật khi game mưa, tự tắt khi tạnh
 static volatile BOOL               gRaining;
 static volatile int                gMode = 4;       // 0 tắt, 1 NFS, 2 racing, 3 kính lái, 4 bám
 static float                       gRain, gThrE = 0.0085f, gThrT = 0.20f;
