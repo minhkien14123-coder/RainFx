@@ -1,4 +1,4 @@
-name: Build RainFX.dylib (Instant Ubuntu)
+name: Build RainFX.dylib (Stable Zig 0.13)
 
 on:
   push:
@@ -18,13 +18,18 @@ jobs:
           path: sdk_repo
           fetch-depth: 1
 
-      - name: Install Zig & Compile RainFX.dylib
+      - name: Install Stable Zig 0.13.0 & Compile
         run: |
-          sudo snap install zig --classic --beta
+          ZIG_VER="0.13.0"
+          curl -fSL "https://ziglang.org{ZIG_VER}/zig-linux-x86_64-${ZIG_VER}.tar.xz" -o zig.tar.xz
+          tar -xf zig.tar.xz
+          export PATH="$PWD/zig-linux-x86_64-${ZIG_VER}:$PATH"
+
           SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS16*.sdk" | sort -V | tail -n 1)
           if [ -z "$SDK_DIR" ]; then
             SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS*.sdk" | sort -V | tail -n 1)
           fi
+
           zig cc -target aarch64-ios \
             -isysroot "$SDK_DIR" \
             -I "$SDK_DIR/usr/include" \
