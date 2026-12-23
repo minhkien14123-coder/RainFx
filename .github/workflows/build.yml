@@ -1,4 +1,4 @@
-name: Build RainFX.dylib (Fast Ubuntu)
+name: Build RainFX.dylib (Instant Ubuntu)
 
 on:
   push:
@@ -11,18 +11,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Zig
-        uses: mlugg/setup-zig@v1
-        with:
-          version: 0.13.0
-
-      - name: Download iPhoneOS SDK
+      - name: Install Zig & iPhoneOS SDK
         run: |
-          git clone --depth 1 https://github.com
+          sudo snap install zig --classic --beta
+          REPO_URL="https://github.com"
+          git clone --depth 1 "$REPO_URL" sdk_repo
 
       - name: Compile RainFX.dylib
         run: |
-          SDK_DIR=$(find iOS-SDKs -maxdepth 1 -name "iPhoneOS*.sdk" | sort -V | tail -n 1)
+          SDK_DIR=$(find sdk_repo -maxdepth 1 -name "iPhoneOS*.sdk" | sort -V | tail -n 1)
           zig cc -target aarch64-ios \
             -isysroot "$SDK_DIR" \
             -F "$SDK_DIR/System/Library/Frameworks" \
