@@ -314,8 +314,11 @@ float3 shade(SrcTex src, float2 uv, Drop d, float3 base, constant Params &p) {
     {
         if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
         float2 uv = (float2(gid) + 0.5f) / float2(dst.get_width(), dst.get_height());
-        if (uv.x > p.mapL && uv.x < p.mapR && uv.y > p.mapT) return;   // chừa mini map
+        float2 mapD = float2(max(max(p.mapL - uv.x, uv.x - p.mapR), 0.0f) * p.aspect, max(p.mapT - uv.y, 0.0f));
+        float mapW = smoothstep(0.0f, 0.06f, length(mapD));   // 0 trên mini map, tăng dần ra ngoài: không còn viền chữ nhật
+        if (mapW <= 0.0f) return;
         Drop d = dropField(uv, p);
+        d.m *= mapW;
         if (d.m < 0.004f) return;
         float4 base = src.read(gid);
         float3 c = shade(src, uv, d, float3(base.r, base.g, base.b), p);
