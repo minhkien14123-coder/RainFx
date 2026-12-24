@@ -28,7 +28,7 @@ static RainParams gCfg = {
     .refraction = 0.035f, .lighting = 1, .trail = 0.6f, .coverage = 0.67f,
     .slant = 0.31f, .creep = 0.035f, .wiggle = 1,
     .top = 0.26f, .bottom = 0.14f,
-    .mapL = 0.06f, .mapR = 0.29f, .mapT = 0.775f,
+    .mapL = 0.087f, .mapR = 0.207f, .mapT = 0.81f,
 };
 
 #define RAIN_MSL(...) @#__VA_ARGS__
@@ -458,6 +458,10 @@ static void probeConsume(uint32_t idx) {
 
 #pragma mark - Cấu hình (tên khoá giống file .ini của mod: "RainDrops:: Amount=0.32")
 
+static BOOL gMapUserX;    // người dùng tự đặt mapleft/mapright thì giữ nguyên số đó
+// mini map của game co theo chiều cao màn hình: quy đổi số đo (máy tỉ lệ 2796x1290) sang tỉ lệ đang chạy
+static float mapScale(float aspect) { return gMapUserX ? 1.0f : (2796.0f / 1290.0f) / aspect; }
+
 static void reloadConfig(void) {
     NSString *t = [NSString stringWithContentsOfFile:[docDir() stringByAppendingPathComponent:@"rain.ini"]
                                             encoding:NSUTF8StringEncoding error:nil];
@@ -482,9 +486,9 @@ static void reloadConfig(void) {
         else if ([k isEqualToString:@"slant"]) gCfg.slant = MAX(-60.0f, MIN(60.0f, v)) * (float)(M_PI / 180.0);   // độ
         else if ([k isEqualToString:@"top"]) gCfg.top = MAX(0.0f, MIN(0.5f, v));
         else if ([k isEqualToString:@"bottom"]) gCfg.bottom = MAX(0.0f, MIN(0.5f, v));
-        else if ([k isEqualToString:@"mapleft"]) gCfg.mapL = v;
-        else if ([k isEqualToString:@"mapright"]) gCfg.mapR = v;
-        else if ([k isEqualToString:@"maptop"]) gCfg.mapT = v;
+        else if ([k isEqualToString:@"mapleft"]) { gCfg.mapL = v; gMapUserX = YES; }
+        else if ([k isEqualToString:@"mapright"]) { gCfg.mapR = v; gMapUserX = YES; }
+        else if ([k isEqualToString:@"maptop"]) { gCfg.mapT = v;  }
         else if ([k isEqualToString:@"wiggle"]) gCfg.wiggle = MAX(0.0f, MIN(3.0f, v));
         else if ([k isEqualToString:@"creep"]) gCfg.creep = MAX(0.0f, MIN(0.2f, v));
         else if ([k isEqualToString:@"trail"]) gCfg.trail = MAX(0.05f, MIN(1.0f, v));
@@ -553,6 +557,8 @@ static void encodeRain(id<MTLCommandBuffer> cb, id<CAMetalDrawable> drawable) {
     RainParams p = gCfg;
     p.time = (float)fmod(now, 3600.0);
     p.aspect = (float)color.width / (float)color.height;
+    p.mapL *= mapScale(p.aspect);
+    p.mapR *= mapScale(p.aspect);
     p.rain = gRain;
 
     id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
@@ -614,7 +620,9 @@ static id h_rce(id self, SEL _c, MTLRenderPassDescriptor *d) {
     if (t && gDrawW && gDrawH) {
         double sc = (double)t.width / gDrawW;
         double ar = ((double)t.width / t.height) / ((double)gDrawW / gDrawH);
-        scene = sc >= 0.2 && sc <= 4.0 && fabs(ar - 1.0) < 0.12;     // bỏ qua shadow map, ảnh phụ
+        double own = (double)t.width / t.height;
+        BOOL other = t.width != t.height && own >= 0.75 && own <= 2.6;     // mod đổi tỉ lệ khung hình
+        scene = sc >= 0.1 && sc <= 8.0 && (fabs(ar - 1.0) < 0.18 || other);     // bỏ qua shadow map, ảnh phụ
     }
     id enc = o_rce(self, _c, d);
     static BOOL hooked;
