@@ -314,7 +314,6 @@ float3 shade(SrcTex src, float2 uv, Drop d, float3 base, constant Params &p) {
     {
         if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
         float2 uv = (float2(gid) + 0.5f) / float2(dst.get_width(), dst.get_height());
-        if (uv.x > p.mapL && uv.x < p.mapR && uv.y > p.mapT) return;   // chừa mini map
         Drop d = dropField(uv, p);
         if (d.m < 0.004f) return;
         float4 base = src.read(gid);
