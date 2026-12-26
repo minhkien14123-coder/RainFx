@@ -28,7 +28,7 @@ static RainParams gCfg = {
     .refraction = 0.035f, .lighting = 1, .trail = 0.6f, .coverage = 0.67f,
     .slant = 0.31f, .creep = 0.035f, .wiggle = 1,
     .top = 0.26f, .bottom = 0.14f,
-    .mapL = 0.087f, .mapR = 0.207f, .mapT = 0.81f,
+    .mapL = 0.0f, .mapR = 0.0f, .mapT = 1.0f,
 };
 
 #define RAIN_MSL(...) @#__VA_ARGS__
@@ -314,11 +314,8 @@ float3 shade(SrcTex src, float2 uv, Drop d, float3 base, constant Params &p) {
     {
         if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
         float2 uv = (float2(gid) + 0.5f) / float2(dst.get_width(), dst.get_height());
-        float2 mapD = float2(max(max(p.mapL - uv.x, uv.x - p.mapR), 0.0f) * p.aspect, max(p.mapT - uv.y, 0.0f));
-        float mapW = smoothstep(0.0f, 0.06f, length(mapD));   // 0 trên mini map, tăng dần ra ngoài: không còn viền chữ nhật
-        if (mapW <= 0.0f) return;
+        if (uv.x > p.mapL && uv.x < p.mapR && uv.y > p.mapT) return;   // chừa mini map
         Drop d = dropField(uv, p);
-        d.m *= mapW;
         if (d.m < 0.004f) return;
         float4 base = src.read(gid);
         float3 c = shade(src, uv, d, float3(base.r, base.g, base.b), p);
