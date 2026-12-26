@@ -1,3 +1,5 @@
+// RainFX.m v3: giọt trong và thật hơn (khúc xạ rõ, viền mảnh, ánh tụ đáy), bớt sạn li ti, mờ nhẹ hơn.
+// RainFX.m v2: thêm hạt đập vỡ toé, giọt to chảy xệ và hơi nước mờ ở mép (rain.ini: Splash, Big, Fog = 0..2, mặc định 1).
 // RainFX.m: giọt mưa bám ở hai mép màn hình cho game Metal/iOS (ARM64). Chạy riêng hoặc chung với SSR.m.
 // Vùng quanh xe sạch, mưa ở hai mép và giữa trên/dưới; giọt li ti, giọt méo và giọt trượt đều chảy chéo chậm ra phía hai mép. Không có nút trên màn hình.
 // Build: -fobjc-arc, framework Foundation Metal QuartzCore
@@ -20,15 +22,17 @@ typedef struct {
     float slant, creep, wiggle;   // góc chảy chéo (radian), tốc độ bò của hạt bám, độ uốn éo
     float top, bottom;      // độ cao dải mưa ở giữa phía trên / phía dưới (theo chiều cao màn hình)
     float mapL, mapR, mapT; // khung mini map (uv): trái, phải, mép trên; kéo xuống tới đáy màn hình
+    float splash, big, fog;
     uint32_t hud;
 } RainParams;
 
 static RainParams gCfg = {
-    .amount = 1, .size = 1.2f, .speed = 0.27f, .intensity = 1,
+    .amount = 1, .size = 0.90f, .speed = 0.27f, .intensity = 1,
     .refraction = 0.035f, .lighting = 1, .trail = 0.6f, .coverage = 0.67f,
     .slant = 0.31f, .creep = 0.035f, .wiggle = 1,
     .top = 0.26f, .bottom = 0.14f,
     .mapL = 0.0f, .mapR = 0.0f, .mapT = 1.0f,
+    .splash = 1.0f, .big = 1.0f, .fog = 1.0f,
 };
 
 #define RAIN_MSL(...) @#__VA_ARGS__
@@ -48,6 +52,7 @@ struct Params {
     float refraction; float lighting; float trail; float coverage;
     float slant; float creep; float wiggle; float top; float bottom;
     float mapL; float mapR; float mapT;
+    float splash; float big; float fog;
     uint hud;
 };
 struct Drop { float nx; float ny; float m; float film; };
@@ -224,7 +229,107 @@ Drop toScreen(Drop d, float side, float sa, float ca) {
     return d;
 }
 
-Drop sideField(float2 uv, float side, constant Params &p) {
+// hạt đập vào kính: nổ thành vòng nước loe rộng, văng vài hạt con ra ngoài rồi tan
+Drop splashDrops(float2 pos, float cells, float t, float density) {
+    float2 q = pos * cells;
+    float2 id = floor(q);
+    float cyc = t / 1.1f + hash12(id + float2(13.1f, 2.7f));
+    float k = floor(cyc);
+    float age = (cyc - k) / 0.65f;
+    if (age >= 1.0f) return noDrop();
+    float2 sid = id + float2(fmod(k, 53.0f) * 19.0f, fmod(k, 41.0f) * 23.0f);
+    if (hash12(sid) >= density) return noDrop();
+    float2 f = q - id - (float2(0.40f, 0.40f) + 0.20f * float2(hash12(sid + float2(1.0f, 5.0f)), hash12(sid + float2(6.0f, 2.0f))));
+    float len = sqrt(dot(f, f));
+    if (len > 0.42f) return noDrop();
+    float2 dir = f / max(len, 0.001f);
+    float th = atan2(f.y, f.x);
+    float grow = sqrt(age);
+    float fade = (1.0f - smoothstep(0.55f, 1.0f, age)) * smoothstep(0.0f, 0.04f, age);
+    Drop d = noDrop();
+    // giọt giữa bẹt ra
+    float core = 0.11f * (1.0f + 0.5f * grow) * (0.80f + 0.40f * vnoise(dir * 2.3f + float2(hash12(sid) * 40.0f, 0.0f)));
+    if (len < core) {
+        float r = len / core;
+        d.nx = dir.x * r; d.ny = dir.y * r;
+        d.m = (1.0f - smoothstep(0.82f, 1.0f, r)) * fade;
+    }
+    // vòng nước mỏng, đứt đoạn
+    float ring = 0.10f + 0.25f * grow;
+    float band = (len - ring) / (0.030f * (1.0f - 0.5f * age));
+    float broken = smoothstep(0.35f, 0.65f, vnoise(dir * 4.0f + float2(3.0f, hash12(sid) * 71.0f)));
+    float rm = (1.0f - smoothstep(0.5f, 1.0f, fabs(band))) * broken * fade * 0.40f;
+    if (rm > d.m) { d.nx = dir.x * band * 0.9f; d.ny = dir.y * band * 0.9f; d.m = rm; }
+    // hạt con văng ra
+    float sector = TAU / 7.0f;
+    float n = floor(th / sector);
+    float h = hash12(sid + float2(n + 9.0f, 17.0f));
+    float a = (n + 0.25f + 0.5f * h) * sector;
+    float2 c = float2(cos(a), sin(a)) * (0.14f + 0.24f * grow * (0.6f + 0.4f * h));
+    float br = 0.014f + 0.022f * h;
+    float2 b = (f - c) / br;
+    float bl = sqrt(dot(b, b));
+    float bm = (1.0f - smoothstep(0.75f, 1.0f, bl)) * fade;
+    if (bm > d.m) { d.nx = b.x; d.ny = b.y; d.m = bm; }
+    return d;
+}
+
+// giọt to đọng lại: phình ở đáy, nặng dần rồi xệ xuống, kéo theo một vệt ướt ngắn
+Drop bigDrops(float2 pos, float cells, float t, float density, thread float &wipe) {
+    float2 q = pos * cells;
+    float2 id = floor(q);
+    float cyc = t / 9.0f + hash12(id + float2(5.5f, 8.1f));
+    float k = floor(cyc);
+    float age = cyc - k;
+    float2 sid = id + float2(fmod(k, 37.0f) * 29.0f, fmod(k, 31.0f) * 13.0f);
+    if (hash12(sid) >= density) return noDrop();
+    float h = hash12(sid + float2(4.0f, 4.0f));
+    float2 f = q - id;
+    float r = 0.072f + 0.072f * h * h;
+    float x0 = 0.35f + 0.30f * hash12(sid + float2(2.0f, 7.0f));
+    float y0 = 0.28f;
+    float sag = 0.40f * smoothstep(0.45f, 1.0f, age) * age;
+    float cy = y0 + sag;
+    float wob = 0.03f * (vnoise(float2(f.y * 7.0f, h * 31.0f)) - 0.5f);
+    float fade = smoothstep(0.0f, 0.02f, age) * (1.0f - smoothstep(0.82f, 1.0f, age));
+    float dx = (f.x - x0 - wob) / r;
+    float dy = (f.y - cy) / (r * (1.10f + 0.5f * sag));
+    float taper = dy < 0.0f ? 1.0f + 0.45f * min(-dy, 1.0f) : 1.0f;
+    float len = sqrt(dx * dx * taper * taper + dy * dy);
+    len *= 0.74f + 0.52f * vnoise(float2(dx, dy) * 1.25f + float2(h * 17.0f, h * 53.0f));
+    Drop d = noDrop();
+    if (len < 1.0f) {
+        d.nx = dx * 0.9f; d.ny = dy * 0.9f;
+        d.m = (1.0f - smoothstep(0.90f, 1.0f, len)) * fade;
+        wipe = max(wipe, d.m);
+        return d;
+    }
+    if (f.y > y0 && f.y < cy) {
+        float across = (f.x - x0 - wob) / (r * 0.55f);
+        float inside = 1.0f - smoothstep(0.6f, 1.0f, fabs(across));
+        d.film = 1.0f;
+        d.nx = clamp(across, -1.0f, 1.0f);
+        d.m = 0.45f * inside * smoothstep(y0, cy, f.y) * fade;
+        wipe = max(wipe, inside * fade);
+    }
+    return d;
+}
+
+// hơi nước mờ trên kính: chỉ ở mép, chừa mini map và các góc có HUD
+float fogMask(float2 uv, constant Params &p) {
+    if (p.fog <= 0.0f) return 0.0f;
+    float2 at = float2(uv.x * p.aspect, uv.y) * 1290.0f;
+    float wide = 1290.0f * p.aspect;
+    float hudFree = smoothstep(320.0f, 520.0f, length(at - float2(400.0f, 1190.0f)))
+                  * smoothstep(260.0f, 460.0f, length(at - float2(150.0f, 80.0f)))
+                  * smoothstep(300.0f, 520.0f, length(at - float2(wide - 250.0f, 90.0f)));
+    float2 c = (uv - 0.5f) * 2.0f;
+    float rim = smoothstep(0.55f, 1.30f, length(c));
+    float patchy = 0.55f + 0.90f * vnoise(float2(uv.x * p.aspect, uv.y) * 4.0f + float2(0.0f, p.time * 0.04f));
+    return clamp(rim * patchy * p.fog * p.rain * 0.38f * hudFree, 0.0f, 0.60f);
+}
+
+Drop sideField(float2 uv, float side, constant Params &p, thread float &cleared) {
     if (p.hud != 0u && (uv.y < 0.075f || (uv.x < 0.19f && uv.y < 0.27f))) return noDrop();
     float area = edgeMask(uv, p);
     if (area <= 0.0f) return noDrop();
@@ -243,9 +348,9 @@ Drop sideField(float2 uv, float side, constant Params &p) {
     // hạt bám bò lệch lung tung
     float2 bent = float2(pos.x - p.wiggle * 0.016f * (vnoise(pos * 9.0f + float2(23.0f, 5.0f)) - 0.5f), pos.y);
     Drop d = noDrop();
-    d = best(d, clingDrops(bent, 80.0f * inv, t, wet, 0.05f, 0.10f, 0.17f, 6.0f, 1.6f * flow_v));
-    d = best(d, clingDrops(bent + float2(0.43f, 0.13f), 62.0f * inv, t, wet, 0.06f, 0.10f, 0.17f, 7.0f, 1.75f * flow_v));
-    d = best(d, clingDrops(bent + float2(0.31f, 0.57f), 48.0f * inv, t, wet, 0.10f, 0.15f, 0.17f, 8.0f, 1.6f * flow_v));
+    d = best(d, clingDrops(bent, 80.0f * inv, t, wet, 0.020f, 0.05f, 0.17f, 6.0f, 1.6f * flow_v));
+    d = best(d, clingDrops(bent + float2(0.43f, 0.13f), 62.0f * inv, t, wet, 0.030f, 0.06f, 0.17f, 7.0f, 1.75f * flow_v));
+    d = best(d, clingDrops(bent + float2(0.31f, 0.57f), 48.0f * inv, t, wet, 0.070f, 0.10f, 0.17f, 8.0f, 1.6f * flow_v));
     d = best(d, clingDrops(bent + float2(0.53f, 0.27f), 23.0f * inv, t, wet, 0.34f, 0.0f, 0.18f, 10.0f, 1.15f * flow_v));
     d = best(d, clingDrops(bent + float2(0.19f, 0.71f), 12.0f * inv, t, wet, 0.13f, 0.0f, 0.18f, 12.0f, 0.65f * flow_v));
     d = best(d, clingDrops(bent + float2(0.81f, 0.43f), 6.5f * inv, t, wet, 0.025f, 0.0f, 0.16f, 9.0f, 0.50f * flow_v));
@@ -254,19 +359,31 @@ Drop sideField(float2 uv, float side, constant Params &p) {
     Drop run = runDrops(pos, 8.0f * inv, t, p.speed, 0.14f * flow, 0.0085f * p.size, 0.45f * p.trail, p.wiggle, wipe);
     run = best(run, runDrops(pos + float2(0.047f, 0.0f), 12.0f * inv, t + 1.9f, p.speed, 0.12f * flow, 0.0068f * p.size, 0.45f * p.trail, p.wiggle, wipe));
     run = best(run, runDrops(pos + float2(0.021f, 0.0f), 5.0f * inv, t + 4.3f, 0.8f * p.speed, 0.05f * flow, 0.0110f * p.size, 0.45f * p.trail, p.wiggle, wipe));
+    float bigWipe = 0.0f;
+    if (p.big > 0.0f) {
+        Drop big = bigDrops(pos + float2(0.37f, 0.11f), 5.5f * inv, t, 0.24f * min(amt * p.big, 2.0f), bigWipe);
+        d.m *= 1.0f - 0.95f * bigWipe;
+        d = best(d, big);
+    }
     d.m *= 1.0f - 0.80f * wipe;
     d = best(d, run);
+    if (p.splash > 0.0f) {
+        float hits = min(amt * p.splash, 2.0f);
+        d = best(d, splashDrops(pos, 7.0f * inv, t, 0.10f * hits));
+        d = best(d, splashDrops(pos + float2(0.53f, 0.29f), 11.0f * inv, t + 0.47f, 0.07f * hits));
+    }
+    cleared = max(cleared, max(wipe, bigWipe));
     d.m *= area * p.rain;
     return toScreen(d, side, sa, ca);
 }
 
 // dải trên/dưới đi qua giữa màn hình: hoà hai hướng chảy trong một khoảng hẹp, không để lộ đường ghép
-Drop dropField(float2 uv, constant Params &p) {
+Drop dropField(float2 uv, constant Params &p, thread float &cleared) {
     float right = smoothstep(-0.05f, 0.05f, uv.x - 0.5f);
-    if (right <= 0.0f) return sideField(uv, -1.0f, p);
-    if (right >= 1.0f) return sideField(uv, 1.0f, p);
-    Drop a = sideField(uv, -1.0f, p);
-    Drop b = sideField(uv, 1.0f, p);
+    if (right <= 0.0f) return sideField(uv, -1.0f, p, cleared);
+    if (right >= 1.0f) return sideField(uv, 1.0f, p, cleared);
+    Drop a = sideField(uv, -1.0f, p, cleared);
+    Drop b = sideField(uv, 1.0f, p, cleared);
     a.m *= 1.0f - right;
     b.m *= right;
     a.m = min(a.m * 1.6f, 1.0f);
@@ -288,22 +405,22 @@ float3 shade(SrcTex src, float2 uv, Drop d, float3 base, constant Params &p) {
         cf = cf + (sk * 0.30f + float3(0.052f, 0.058f, 0.068f)) * (right * p.lighting) + float3(0.016f, 0.018f, 0.021f) * p.lighting;
         return mix(base, cf, alpha);
     }
-    float2 g = float2(uv.x * p.aspect, uv.y) * 210.0f;
-    float gx = d.nx + 0.55f * (vnoise(g) - 0.5f);
-    float gy = d.ny + 0.55f * (vnoise(g + float2(19.3f, 7.1f)) - 0.5f);
-    float2 o1 = float2(-gx * p.refraction * 2.1f / p.aspect, -gy * p.refraction * 2.1f);
-    float3 c1 = sampleSrc(src, uv + o1, 1.0f);
-    float3 sky = sampleSrc(src, float2(uv.x - gx * 0.10f, 0.22f - gy * 0.10f), 4.0f);
-    float edge = smoothstep(0.52f, 0.98f, rl);
-    float top = clamp(0.55f - 0.80f * gy - 0.30f * gx, 0.0f, 1.0f);
-    c1 = mix(c1, sky, 0.28f * p.lighting) + float3(0.022f, 0.024f, 0.028f) * p.lighting;
-    c1 = c1 * (1.04f - 0.66f * edge * top);
-    float low = smoothstep(-0.10f, 0.85f, gy + 0.35f * gx) * smoothstep(0.20f, 0.70f, rl);
-    c1 = c1 + (sky * 0.95f + float3(0.115f, 0.125f, 0.140f)) * (low * p.lighting);
-    float ax = gx + 0.30f;
-    float ay = gy + 0.42f;
-    float gl = (1.0f - smoothstep(0.04f, 0.20f, sqrt(ax * ax + ay * ay))) * smoothstep(0.35f, 0.70f, vnoise(g * 0.45f));
-    c1 = c1 + float3(0.72f, 0.76f, 0.80f) * (gl * p.lighting);
+    float2 g = float2(uv.x * p.aspect, uv.y) * 90.0f;
+    float gx = d.nx + 0.10f * (vnoise(g) - 0.5f);
+    float gy = d.ny + 0.10f * (vnoise(g + float2(19.3f, 7.1f)) - 0.5f);
+    float bend = p.refraction * (1.2f + 1.6f * rl * rl);
+    float2 o1 = float2(-gx * bend / p.aspect, -gy * bend);
+    float3 c1 = sampleSrc(src, uv + o1, 0.4f);
+    float3 around = sampleSrc(src, uv + o1, 3.5f);                  // ánh sáng chung quanh giọt
+    float edge = smoothstep(0.60f, 1.0f, rl);
+    float upper = clamp(0.5f - 0.7f * gy - 0.25f * gx, 0.0f, 1.0f);
+    c1 = c1 * (1.06f - 0.55f * edge * (0.35f + 0.65f * upper));       // viền tối, đậm ở phía trên
+    float low = smoothstep(0.10f, 0.95f, gy + 0.30f * gx) * smoothstep(0.35f, 0.80f, rl) * (1.0f - smoothstep(0.90f, 1.0f, rl));
+    c1 = c1 + (around * 0.75f + float3(0.07f, 0.075f, 0.085f)) * (low * p.lighting);   // ánh tụ ở đáy giọt
+    float ax = gx + 0.34f;
+    float ay = gy + 0.44f;
+    float gl = 1.0f - smoothstep(0.05f, 0.17f, sqrt(ax * ax + ay * ay * 1.6f));
+    c1 = c1 + float3(0.85f, 0.88f, 0.92f) * (gl * (0.35f + 0.65f * smoothstep(0.05f, 0.45f, luma(around))) * p.lighting);
     return mix(base, c1, alpha);
 }
 
@@ -314,10 +431,18 @@ float3 shade(SrcTex src, float2 uv, Drop d, float3 base, constant Params &p) {
     {
         if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
         float2 uv = (float2(gid) + 0.5f) / float2(dst.get_width(), dst.get_height());
-        Drop d = dropField(uv, p);
-        if (d.m < 0.004f) return;
+        float cleared = 0.0f;
+        Drop d = dropField(uv, p, cleared);
+        float mist = fogMask(uv, p) * (1.0f - 0.92f * saturate(cleared));
+        if (d.m < 0.004f && mist < 0.004f) return;
         float4 base = src.read(gid);
-        float3 c = shade(src, uv, d, float3(base.r, base.g, base.b), p);
+        float3 under = float3(base.r, base.g, base.b);
+        if (mist > 0.0f) {
+            float2 j = float2(3.0f / p.aspect, 3.0f) / float(dst.get_height());
+            float3 soft = (sampleSrc(src, uv + j, 3.0f) + sampleSrc(src, uv - j, 3.0f)) * 0.5f;
+            under = mix(under, soft * 0.99f + float3(0.022f, 0.025f, 0.030f), mist);
+        }
+        float3 c = d.m < 0.004f ? under : shade(src, uv, d, under, p);
         dst.write(float4(c, base.a), gid);
     }
 
@@ -462,6 +587,10 @@ static BOOL gMapUserX;    // người dùng tự đặt mapleft/mapright thì gi
 static float mapScale(float aspect) { return gMapUserX ? 1.0f : (2796.0f / 1290.0f) / aspect; }
 
 static void reloadConfig(void) {
+    static NSDate *seen;   // file không đổi thì khỏi đọc lại (đỡ khựng)
+    NSDate *now_ = [NSFileManager.defaultManager attributesOfItemAtPath:[docDir() stringByAppendingPathComponent:@"rain.ini"] error:nil].fileModificationDate;
+    if (!now_ || [now_ isEqualToDate:seen]) return;
+    seen = now_;
     NSString *t = [NSString stringWithContentsOfFile:[docDir() stringByAppendingPathComponent:@"rain.ini"]
                                             encoding:NSUTF8StringEncoding error:nil];
     for (NSString *line in [t componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
@@ -496,6 +625,9 @@ static void reloadConfig(void) {
         else if ([k isEqualToString:@"force enable"]) gForce = on;
         else if ([k isEqualToString:@"coverage"]) gCfg.coverage = MAX(0.2f, MIN(1.0f, v));
         else if ([k isEqualToString:@"hud"]) gCfg.hud = on;
+        else if ([k isEqualToString:@"splash"]) gCfg.splash = MAX(0.0f, MIN(2.0f, v));
+        else if ([k isEqualToString:@"big"]) gCfg.big = MAX(0.0f, MIN(2.0f, v));
+        else if ([k isEqualToString:@"fog"]) gCfg.fog = MAX(0.0f, MIN(2.0f, v));
     }
 }
 
