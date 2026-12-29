@@ -633,9 +633,13 @@ static void reloadConfig(void) {
 
 #pragma mark - Vẽ
 
+// để menu ENB biết bản RainFX này tắt/bật được
+__attribute__((used, visibility("default"))) int RainFX_MenuSwitch = 1;
+
 static void encodeRain(id<MTLCommandBuffer> cb, id<CAMetalDrawable> drawable) {
     gFrame++;
     if (gFrame % 120 == 1) { reloadConfig(); hookWeather(); }
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"fxRainOff"]) { gRain = 0; return; }   // tắt từ menu ENB
     id<MTLTexture> color = drawable.texture;
     if (!color || color.isFramebufferOnly || !(color.usage & MTLTextureUsageShaderWrite)) return;
     if (NSProcessInfo.processInfo.thermalState == NSProcessInfoThermalStateCritical) return;
